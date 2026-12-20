@@ -19,6 +19,11 @@ library — built, compiled, and packaged entirely without a Mac.
 
 - Native SwiftUI iPad-first app (iPadOS 17+), target device `iphoneos`, bundle id
   `com.prism.music.ios`.
+- **Liquid Glass** look on iPadOS 26: floating controls and panels (mini player, Now
+  Playing transport, lyrics/queue panels, sidebar/toolbar chrome) use the system glass
+  materials (`glassEffect`, `GlassEffectContainer`, glass button styles). On iPadOS 17–25
+  the same views fall back to `.ultraThinMaterial` panels behind
+  `#available(iOS 26.0, *)` gates, keeping one code path.
 - Search YouTube Music (songs, videos, albums, artists, playlists) and play audio/video
   streams from YouTube's InnerTube API.
 - Home feed when signed in; a useful search-first home when signed out.
@@ -47,6 +52,8 @@ library — built, compiled, and packaged entirely without a Mac.
 - Development happens on Windows (`D:\projects\opencode\prism Ipad`). No Xcode or Swift
   toolchain locally: Swift cannot be compiled on the dev machine. Every compile/test
   happens on GitHub Actions macOS runners.
+- Built with the latest stable Xcode (26+, iOS 26 SDK) on `macos-latest` so Liquid Glass
+  APIs compile; deployment target stays iOS 17 with availability-gated glass helpers.
 - GitHub CLI is authenticated as `adithya-s-119` with `workflow` scope.
 - Free Apple ID signing through AltStore: installed apps expire after 7 days; AltStore
   refreshes them while AltServer runs on the Windows PC. App must be re-signed via AltStore
@@ -151,8 +158,13 @@ hand-maintained `.xcodeproj` in git).
 ### UI (iPad-first SwiftUI)
 
 - `NavigationSplitView` with a sidebar (Home, Search, Library, Settings) and a detail
-  column; Now Playing presented as a sheet/full-screen cover with a mini-player bar above
-  the tab/sidebar bottom. Portrait + landscape; Stage Manager-friendly sizing.
+  column; Now Playing presented as a full-screen cover with a floating glass mini-player
+  bar above the bottom edge. Portrait + landscape; Stage Manager-friendly sizing.
+- **Liquid Glass:** `Glass.swift` provides `GlassSurface` (Liquid Glass `glassEffect` on
+  iPadOS 26, `.ultraThinMaterial` fallback below) and availability-gated glass button
+  style helpers. Mini-player bar, Now Playing artwork/controls, transport cluster
+  (`GlassEffectContainer`), lyrics and queue panels, and sidebar/toolbar chrome sit on
+  glass; content lists stay on standard backgrounds for legibility.
 - **Home** — signed out: search field + recent searches + local history; signed in:
   InnerTube home shelves (quick picks, mixes, albums) with horizontal carousels.
 - **Search** — debounced query; sections for songs, albums, artists, playlists; tap song

@@ -16,6 +16,7 @@
 - Repository: `https://github.com/adithya-s-119/prism-ipad` (public, GPL-3.0-or-later). GitHub CLI account `adithya-s-119` is already authenticated with `repo` and `workflow` scopes.
 - `ios/PrismKit` must build and test on macOS via `swift test --package-path ios/PrismKit`; it may import only Foundation, JavaScriptCore, and XCTest (no UIKit, SwiftUI, or AVFoundation).
 - No third-party Swift packages. System frameworks only.
+- **Liquid Glass:** CI builds with the latest stable Xcode on `macos-latest` (Xcode 26+ / iOS 26 SDK). Deployment target stays iOS 17. Every iOS 26-only API (`glassEffect`, `GlassEffectContainer`, `.buttonStyle(.glass)`, `.buttonStyle(.glassProminent)`) is wrapped in `if #available(iOS 26.0, *)` with an `.ultraThinMaterial` / `.bordered` fallback so the app still compiles and runs on iPadOS 17–25.
 - App: bundle id `com.prism.music.ios`, product name `Prism`, display name `Prism`, iPad only (`TARGETED_DEVICE_FAMILY = 2`), deployment target iOS 17.0, Swift 5 language mode, version 1.0.0 (build 1).
 - InnerTube: base URL `https://music.youtube.com/youtubei/v1/`, API key `AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8`, client `WEB_REMIX` (`clientName: "WEB_REMIX"`, `clientVersion: "1.20250101.00.00"`, `hl: "en"`, `gl: "US"`).
 - Lyrics source: `https://lrclib.net/api` (no auth). No API keys or secrets in the repo.
@@ -125,7 +126,8 @@ Generate `AppIcon-1024.png` (1024×1024 opaque PNG, simple purple prism/gradient
 
 `.github/workflows/ios.yml`: name `iOS`; `on: push (main), pull_request, workflow_dispatch`; `permissions: contents: write`; one job `ios` on `macos-latest`:
 1. `actions/checkout@v4`
-2. `swift test --package-path ios/PrismKit`
+2. Select the newest Xcode: `latest=$(ls -d /Applications/Xcode*.app | sort -V | tail -n1); sudo xcode-select -s "$latest/Contents/Developer"; xcodebuild -version`
+3. `swift test --package-path ios/PrismKit`
 3. `command -v xcodegen || brew install xcodegen`
 4. `bash ios/scripts/build_ipa.sh`
 5. `actions/upload-artifact@v4` name `Prism-ipa`, path `ios/build/Prism.ipa`
@@ -392,6 +394,7 @@ public struct Queue: Equatable, Sendable {
 
 **Files:**
 - Create: `ios/PrismIpad/Store/CookieStore.swift`
+- Create: `ios/PrismIpad/UI/Components/Glass.swift`
 - Create: `ios/PrismIpad/Player/PlaybackController.swift`
 - Create: `ios/PrismIpad/App/AppModel.swift`
 - Create: `ios/PrismIpad/UI/RootView.swift`, `ios/PrismIpad/UI/MiniPlayerBar.swift`
@@ -399,6 +402,15 @@ public struct Queue: Equatable, Sendable {
 - Modify: `ios/PrismIpad/App/PrismIpadApp.swift`
 
 **Interfaces:**
+- Produces Liquid Glass helpers in `Glass.swift`:
+```swift
+extension View {
+    @ViewBuilder func glassSurface(cornerRadius: CGFloat = 24) -> some View  // iOS 26: glassEffect(.regular, in: .rect(cornerRadius:)); fallback: background(.ultraThinMaterial, in: rounded rect) + hairline white stroke
+    @ViewBuilder func glassButtonStyle(prominent: Bool = false) -> some View  // iOS 26: .buttonStyle(.glass) / .buttonStyle(.glassProminent); fallback: .buttonStyle(.bordered) / .borderedProminent
+}
+struct GlassContainer<Content: View>: View { init(spacing: CGFloat = 16, @ViewBuilder content: @escaping () -> Content) } // iOS 26: GlassEffectContainer(spacing:){content()}; fallback: content()
+```
+`RootView` uses a dark gradient background (`LinearGradient` from deep purple to black) so glass reads clearly; the sidebar/detail sit over it. `MiniPlayerBar` is a floating pill 64pt tall, 16pt horizontal margin, `.glassSurface(cornerRadius: 22)` with artwork/title/artist, play/pause, next. `NowPlaying` sheet uses `.presentationBackground(.clear)`.
 - Produces:
 ```swift
 @MainActor @Observable final class CookieStore {
@@ -442,7 +454,7 @@ public struct Queue: Equatable, Sendable {
 ```
 - `PlaybackController` details: configures `AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)` and `setActive(true)` on first play; `AVPlayer` with `automaticallyWaitsToMinimizeStalling = true`; KVO/time observer (0.25s interval) updates `currentTime`/`duration`; `AVPlayerItemDidPlayToEndTime` → `next()`; on `AVPlayerItemFailedToPlayToEndTime` or status `.failed`, inspect error code 403 → if `StreamResolver.shouldRetry(statusCode: 403, attempts: retryCount)` re-resolve same track once and `seek(to: previousTime)` then play, else set `errorMessage`; publishes `MPNowPlayingInfoCenter` (title, artist, duration, elapsed, playbackRate, artwork loaded async from thumbnail) and registers `MPRemoteCommandCenter` play/pause/toggle/next/previous/changePlaybackPosition; calls `onTrackStarted` when a new track starts (AppModel sets it to `library.recordPlay` + reload lyrics task). Lyrics state (`var lyrics: Lyrics?`) fetched via `LyricsClient` for current track when `lyricsEnabled`.
 
-- [ ] **Step 1: Write files** above. `RootView`: `NavigationSplitView` with sidebar list (Home, Search, Library, Settings with SF Symbols house/magnifyingglass/music.note.list/gearshape) and detail switching on selection; `.safeAreaInset(edge: .bottom)` showing `MiniPlayerBar` when `model.player.currentTrack != nil`; tapping the bar toggles `showNowPlaying` sheet presenting `NowPlayingView`. `MiniPlayerBar`: artwork placeholder, title/artist, play/pause + next buttons. `PrismIpadApp`: `@State private var model = AppModel()`, `WindowGroup { RootView().environment(model) }`.
+- [ ] **Step 1: Write files** above. `RootView`: deep purple-to-black gradient backdrop behind a `NavigationSplitView` with sidebar list (Home, Search, Library, Settings with SF Symbols house/magnifyingglass/music.note.list/gearshape) and detail switching on selection; `.safeAreaInset(edge: .bottom)` showing the floating `MiniPlayerBar` when `model.player.currentTrack != nil`; tapping the bar toggles `showNowPlaying` full-screen cover presenting `NowPlayingView`. `MiniPlayerBar`: 64pt tall floating pill (16pt horizontal margin) using `.glassSurface(cornerRadius: 22)`, artwork placeholder, title/artist, play/pause + next buttons styled with `.glassButtonStyle()`. `PrismIpadApp`: `@State private var model = AppModel()`, `WindowGroup { RootView().environment(model) }`.
 
 - [ ] **Step 2: Push and verify CI compiles and packages the app** (no new unit tests in this task; PrismKit tests still green). Fix compile errors from `gh run view <id> --log-failed`.
 
@@ -461,11 +473,11 @@ public struct Queue: Equatable, Sendable {
 
 **Interfaces:**
 - Consumes: `AppModel`, `InnerTubeClient.home/search/browse`, `TrackRow`, `ShelfView`, `CollectionView`.
-- Produces: `HomeView`, `SearchView` (uses `.searchable` or top `TextField` with `.submitLabel(.search)`), `CollectionView(browseId: String)` (loads `browse`, shows title, track rows playing the whole list, plus album/playlist grids), navigation via `NavigationStack` paths in the detail column.
+- Produces: `HomeView`, `SearchView` (top `TextField` with `.submitLabel(.search)` in a glass search bar), `CollectionView(browseId: String)` (loads `browse`, shows title, track rows playing the whole list, plus album/playlist grids), navigation via `NavigationStack` paths in the detail column. Album/playlist/artist cards are tappable; list rows keep standard backgrounds over the gradient so text stays legible.
 
 - [ ] **Step 1: Implement views.**
   - `HomeView`: `.task { feed = try? await model.client.home() }`; if sections empty show "Search YouTube Music" hint plus local history rows (from `model.library.snapshot.history`); shelves: tracks play with the shelf's tracks as queue; album/playlist cards push `CollectionView`; loading `ProgressView`; error text with Retry button.
-  - `SearchView`: text field, 400ms debounce (`Task.sleep(for: .milliseconds(400))`, cancel previous task on change), calls `search`; sections "Songs", "Albums", "Artists", "Playlists"; song tap → `await model.play(track, in: results.songs)`; album/playlist/artist tap → `NavigationLink` to `CollectionView`.
+  - `SearchView`: search field wrapped in `.glassSurface(cornerRadius: 18)`; debounced query; sections for songs, albums, artists, playlists; song tap → `await model.play(track, in: results.songs)`; album/playlist/artist tap → `NavigationLink` to `CollectionView`.
   - `CollectionView`: loads `browse(browseId:)`, shows header, rows; tapping a track plays the collection's tracks from that index. Also handles playlist/album summaries inside collections (links).
   - TrackRow duration formatting: `m:ss` (e.g., 213 → `3:33`).
 
@@ -483,7 +495,7 @@ public struct Queue: Equatable, Sendable {
 
 **Interfaces:**
 - Produces: Library sections: Liked Songs (count), Playlists (local, "New Playlist" alert with name field, tap → `PlaylistDetailView`, delete via swipe/context), History, and when `model.isSignedIn` a "From YouTube Music" section loaded from `client.library()` playlists → `CollectionView`. `PlaylistDetailView(playlistID:)` reads store snapshot, lists tracks (tap plays playlist), delete playlist toolbar button, remove track context menu.
-- Settings: Account (status text "Signed in"/"Signed out"; `TextEditor`/`TextField` "Paste Cookie header" + "Sign in" button calling `model.signIn(cookie:)` showing error if invalid; "Sign out" button), Playback (Toggle "Synced lyrics" bound to `@AppStorage("lyricsEnabled")` mirrored to `player.lyricsEnabled`; Picker "Audio quality" High/Normal persisted as `@AppStorage("audioQuality")` string `high`/`normal`, passed to `resolver.resolve(..., quality:)`), About (version, "GPL-3.0-or-later · based on Prism by Yigder" with link `https://github.com/Yigder/Prism`).
+- Settings: Account, Playback and About groups each rendered inside a `.glassSurface(cornerRadius: 20)` card over the gradient backdrop. Account (status text "Signed in"/"Signed out"; `TextEditor`/`TextField` "Paste Cookie header" + "Sign in" button calling `model.signIn(cookie:)` showing error if invalid; "Sign out" button), Playback (Toggle "Synced lyrics" bound to `@AppStorage("lyricsEnabled")` mirrored to `player.lyricsEnabled`; Picker "Audio quality" High/Normal persisted as `@AppStorage("audioQuality")` string `high`/`normal`, passed to `resolver.resolve(..., quality:)`), About (version, "GPL-3.0-or-later · based on Prism by Yigder" with link `https://github.com/Yigder/Prism`).
 
 - [ ] **Step 1: Implement** views and wire `PlaybackController` to read `UserDefaults.standard.string(forKey: "audioQuality")` → `AudioQuality`. Add-app-to-playlist flow: TrackRow context menu lists local playlists with "Add to <name>".
 
@@ -501,7 +513,7 @@ public struct Queue: Equatable, Sendable {
 - Consumes: `PlaybackController` state (`currentTrack`, `isPlaying`, `currentTime`, `duration`, `queue`, `lyrics`, `errorMessage`), `seek`, `togglePlayPause`, `next`, `previous`, `jump`, `toggleShuffle`, `cycleRepeat`.
 - Produces: `NowPlayingView` — top row dismiss chevron + track menu; large `ArtworkView` (max 420pt, aspect 1:1); title/artist; `Slider` bound to a local editing time that seeks on editing-ended; time labels; transport row (shuffle, previous, play/pause 64pt, next, repeat with `repeat.1` icon for one); mode switch (Lyrics | Queue); `errorMessage` banner; `.presentationDragIndicator(.visible)`. `LyricsView`: `ScrollViewReader` listing `lyrics.synced` lines; current line = last line with `time <= currentTime`; highlight bold + accent color; auto-scroll with animation on current line change unless user recently scrolled; tapping a line seeks to its time; when unsynced shows centered plain text; when nil shows "No lyrics found" plus a "Search lyrics" button; that opens a sheet with query (prefilled with title) and artist fields, a Search button calling `player.searchLyrics`, and a list of candidates (trackName — artistName, synced badge when `synced.isSynced`) where tapping calls `player.chooseLyrics(_:)` and dismisses. `QueueView`: "Up Next" list from `queue.tracks` after currentIndex, tap → `jump(to:)` then play; current track highlighted. `MiniPlayerBar`: tap opens Now Playing, swipe/chevron-up gesture optional; keep tap.
 
-- [ ] **Step 1: Implement** views. Ensure `NowPlayingView` layout is iPad-first (centered column max width 700pt, art + controls side by side on wide screens via `ViewThatFits`/`horizontalSizeClass`).
+- [ ] **Step 1: Implement** views with Liquid Glass: `NowPlayingView` fills the screen with a blurred artwork backdrop (`.blur(radius: 60)` + dark gradient scrim, `.presentationBackground(.clear)` when presented); art + info/controls sit in `.glassSurface(cornerRadius: 28)` cards; transport controls (shuffle, previous, play/pause 64pt, next, repeat) are grouped in `GlassContainer`; shuffle/previous/next/repeat use `.glassButtonStyle()`, play/pause uses `.glassButtonStyle(prominent: true)`; `LyricsView` and `QueueView` content sits in a `.glassSurface(cornerRadius: 24)` panel (highlighted lyric uses accent color, readable over glass). Ensure `NowPlayingView` layout is iPad-first (centered max width 760pt; art and controls/lyrics side by side on wide screens via `ViewThatFits`/`horizontalSizeClass`).
 - [ ] **Step 2: Push, watch CI, fix compile errors. Step 3: Commit** `git commit -am "Now Playing, lyrics and queue UI"`.
 
 ---
