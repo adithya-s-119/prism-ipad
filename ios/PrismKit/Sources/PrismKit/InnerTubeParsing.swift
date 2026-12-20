@@ -70,59 +70,28 @@ public enum InnerTubeParser {
 
         let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedQuery.isEmpty {
-            let ranked = songs.enumerated().map { index, track -> (track: Track, score: Double, position: Int) in
-                let meta = songMeta[track.videoId] ?? (isVideo: false, popularity: 0)
-                let score = SearchRanker.songScore(
-                    query: trimmedQuery,
-                    title: track.title,
-                    artist: track.artist,
-                    isVideo: meta.isVideo,
-                    popularity: meta.popularity,
-                    position: index
-                )
-                return (track, score, index)
-            }.sorted { lhs, rhs in
-                lhs.score == rhs.score ? lhs.position < rhs.position : lhs.score > rhs.score
-            }
-            songs = ranked.map { $0.track }
-
-            let rankedAlbums = albums.enumerated().map { index, album in
-                (album, SearchRanker.itemScore(
-                    query: trimmedQuery,
-                    title: album.title,
-                    extra: album.artist ?? "",
-                    weight: album.title.lowercased().hasPrefix("single") ? 0.8 : 0.93,
-                    position: index
-                ), index)
-            }.sorted { lhs, rhs in
-                lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 > rhs.1
-            }
-            albums = rankedAlbums.map { $0.0 }
-
-            let rankedArtists = artists.enumerated().map { index, artist in
-                (artist, SearchRanker.itemScore(
-                    query: trimmedQuery,
-                    title: artist.name,
-                    weight: 1.0,
-                    position: index
-                ), index)
-            }.sorted { lhs, rhs in
-                lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 > rhs.1
-            }
-            artists = rankedArtists.map { $0.0 }
-
-            let rankedPlaylists = playlists.enumerated().map { index, playlist in
-                (playlist, SearchRanker.itemScore(
-                    query: trimmedQuery,
-                    title: playlist.title,
-                    extra: playlist.author ?? "",
-                    weight: 0.62,
-                    position: index
-                ), index)
-            }.sorted { lhs, rhs in
-                lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 > rhs.1
-            }
-            playlists = rankedPlaylists.map { $0.0 }
+            songs = rankSongs(songs, meta: songMeta, query: trimmedQuery)
+            albums = rankItems(
+                albums,
+                query: trimmedQuery,
+                weight: { $0.title.lowercased().hasPrefix("single") ? 0.8 : 0.93 },
+                title: { $0.title },
+                extra: { $0.artist ?? "" }
+            )
+            artists = rankItems(
+                artists,
+                query: trimmedQuery,
+                weight: { _ in 1.0 },
+                title: { $0.name },
+                extra: { _ in "" }
+            )
+            playlists = rankItems(
+                playlists,
+                query: trimmedQuery,
+                weight: { _ in 0.62 },
+                title: { $0.title },
+                extra: { $0.author ?? "" }
+            )
 
             // YouTube's top card is kept unless it's a cover/remix the query didn't ask for,
             // or a music video where a plain song version is available.
@@ -153,6 +122,58 @@ public enum InnerTubeParser {
             artists: artists,
             playlists: playlists
         )
+    }
+
+    private static func rankSongs(
+        _ songs: [Track],
+        meta: [String: (isVideo: Bool, popularity: Int)],
+        query: String
+    ) -> [Track] {
+        var scored: [(track: Track, score: Double, position: Int)] = []
+        scored.reserveCapacity(songs.count)
+        for (index, track) in songs.enumerated() {
+            let info = meta[track.videoId]
+            let score = SearchRanker.songScore(
+                query: query,
+                title: track.title,
+                artist: track.artist,
+                isVideo: info?.isVideo ?? false,
+                popularity: info?.popularity ?? 0,
+                position: index
+            )
+            scored.append((track, score, index))
+        }
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.position < rhs.position
+        }
+        return scored.map { $0.track }
+    }
+
+    private static func rankItems<T>(
+        _ items: [T],
+        query: String,
+        weight: (T) -> Double,
+        title: (T) -> String,
+        extra: (T) -> String
+    ) -> [T] {
+        var scored: [(item: T, score: Double, position: Int)] = []
+        scored.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() {
+            let score = SearchRanker.itemScore(
+                query: query,
+                title: title(item),
+                extra: extra(item),
+                weight: weight(item),
+                position: index
+            )
+            scored.append((item, score, index))
+        }
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.position < rhs.position
+        }
+        return scored.map { $0.item }
     }
 
     // MARK: - Shared JSON helpers

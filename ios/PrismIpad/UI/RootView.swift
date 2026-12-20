@@ -302,9 +302,8 @@ struct RootView: View {
         VStack(spacing: 0) {
             topTabBar
             detailContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(PrismBackground())
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var detailContent: some View {
@@ -314,29 +313,33 @@ struct RootView: View {
     }
 
     private var topTabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(SidebarSection.allCases) { section in
-                    let selected = (selection ?? .home).rawValue == section.rawValue
-                    Button {
-                        selection = section
-                    } label: {
-                        Label(section.title, systemImage: section.systemImage)
-                            .font(.subheadline.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? themeAccent : Color.primary.opacity(0.82))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(
-                                Capsule().fill(selected ? themeAccent.opacity(0.18) : Color.primary.opacity(0.07))
-                            )
+        GeometryReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(SidebarSection.allCases) { section in
+                        let selected = (selection ?? .home).rawValue == section.rawValue
+                        Button {
+                            selection = section
+                        } label: {
+                            Label(section.title, systemImage: section.systemImage)
+                                .font(.subheadline.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? themeAccent : Color.primary.opacity(0.82))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(
+                                    Capsule().fill(selected ? themeAccent.opacity(0.18) : Color.primary.opacity(0.07))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(section.title)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(section.title)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
         }
+        .frame(height: 56)
         .background(.ultraThinMaterial)
         .overlay(alignment: .bottom) {
             Divider().opacity(0.35)
