@@ -321,9 +321,10 @@ struct PrismVinylWidgetView: View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
-            let record = min(w * 0.60, h * 0.58)
-            VStack(spacing: 4) {
+            let record = min(w * 0.72, h * 0.66)
+            VStack(spacing: 2) {
                 VinylTurntableView(snapshot: snapshot, recordSize: record, isPlaying: isSpinning)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .frame(height: record, alignment: .center)
                 Spacer(minLength: 0)
                 HStack(alignment: .center, spacing: 6) {
@@ -348,8 +349,10 @@ struct PrismVinylWidgetView: View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
-            let cover = min(h * 0.94, w * 0.40)
-            let record = min(h * 0.44, w * 0.26)
+            let cover = min(h * 0.96, w * 0.40)
+            // Match the reference turntable: the record is about 70% of the cover and sits
+            // in the upper right, with title/artist and controls on one row underneath.
+            let record = min(cover * 0.71, h * 0.68)
             HStack(alignment: .center, spacing: 12) {
                 coverTile(size: cover)
                 VStack(alignment: .leading, spacing: 3) {
@@ -357,13 +360,14 @@ struct PrismVinylWidgetView: View {
                         Spacer(minLength: 0)
                         VinylTurntableView(snapshot: snapshot, recordSize: record, isPlaying: isSpinning)
                             .frame(height: record)
+                        Spacer(minLength: 0)
                     }
                     Spacer(minLength: 0)
-                    songLabel(titleFont: .subheadline.weight(.semibold), artistFont: .caption2)
-                    if let snapshot, snapshot.hasTrack {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            VinylControlsRow(snapshot: snapshot, playSize: 16, sideSize: 11, spacing: 1)
+                    HStack(alignment: .center, spacing: 4) {
+                        songLabel(titleFont: .subheadline.weight(.semibold), artistFont: .caption2)
+                        Spacer(minLength: 0)
+                        if let snapshot, snapshot.hasTrack {
+                            VinylControlsRow(snapshot: snapshot, playSize: 15, sideSize: 10, spacing: 0)
                         }
                     }
                 }
@@ -377,8 +381,8 @@ struct PrismVinylWidgetView: View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
-            let cover = min(w * 0.42, h * 0.42)
-            let record = min(w * 0.36, h * 0.36)
+            let cover = min(w * 0.46, h * 0.46)
+            let record = min(w * 0.42, h * 0.42)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     coverTile(size: cover, cornerRadius: 14)
@@ -405,8 +409,8 @@ struct PrismVinylWidgetView: View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
-            let cover = min(h * 0.80, w * 0.42)
-            let record = min(h * 0.52, w * 0.26)
+            let cover = min(h * 0.94, w * 0.44)
+            let record = min(cover * 0.71, h * 0.68)
             HStack(alignment: .center, spacing: 24) {
                 coverTile(size: cover, cornerRadius: 18)
                 VStack(alignment: .leading, spacing: 10) {
