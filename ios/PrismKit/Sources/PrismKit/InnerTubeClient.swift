@@ -10,6 +10,7 @@ public actor InnerTubeClient {
     public static let webClientVersion = "1.20250101.00.00"
     public static let apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
     static let userAgent = "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/604.1"
+    static let visionOSUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
     static let webClient: [String: Any] = [
         "clientName": "WEB_REMIX",
@@ -18,8 +19,24 @@ public actor InnerTubeClient {
         "gl": "US"
     ]
 
-    /// Player clients that return direct stream URLs without a cipher. IOS has been the
-    /// most reliable; ANDROID_VR is kept as a fallback.
+    /// Primary player client. With a `visitorData` value, VISIONOS returns direct,
+    /// cipher-free audio URLs that are not capped at the first 1 MiB (the cap YouTube
+    /// applies to IOS / ANDROID_VR media URLs under its PO-token policy).
+    static let visionOSClient: [String: Any] = [
+        "clientName": "VISIONOS",
+        "clientVersion": "1.02",
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471",
+        "userAgent": visionOSUserAgent,
+        "hl": "en",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0
+    ]
+
+    /// Fallback player clients that return direct stream URLs without a cipher (their media
+    /// URLs may be limited to the first 1 MiB by YouTube).
     static let playerClients: [[String: Any]] = [
         [
             "clientName": "IOS",
@@ -46,6 +63,7 @@ public actor InnerTubeClient {
 
     private let session: URLSession
     private let cookie: @Sendable () -> String?
+    private var visitorData: String?
 
     public init(session: URLSession = .shared, cookie: @escaping @Sendable () -> String? = { nil }) {
         self.session = session
@@ -75,14 +93,31 @@ public actor InnerTubeClient {
     }
 
     public func player(videoId: String) async throws -> PlayerInfo {
+        let body: [String: Any] = ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true]
         var lastError: Error = InnerTubeError.noResults
+
+        // Primary: VISIONOS + visitorData (unrestricted direct audio URLs, no cipher).
+        for attempt in 0..<2 {
+            if let visitor = await ensureVisitorData(forceRefresh: attempt > 0) {
+                var client = Self.visionOSClient
+                client["visitorData"] = visitor
+                do {
+                    let data = try await post(endpoint: "player", body: body, client: client)
+                    let info = try InnerTubeParser.parsePlayer(data)
+                    if !info.formats.isEmpty {
+                        return info
+                    }
+                    lastError = InnerTubeError.noResults
+                } catch {
+                    lastError = error
+                }
+            }
+        }
+
+        // Fallback: IOS / ANDROID_VR direct URLs.
         for client in Self.playerClients {
             do {
-                let data = try await post(
-                    endpoint: "player",
-                    body: ["videoId": videoId, "contentCheckOk": true, "racyCheckOk": true],
-                    client: client
-                )
+                let data = try await post(endpoint: "player", body: body, client: client)
                 let info = try InnerTubeParser.parsePlayer(data)
                 if !info.formats.isEmpty {
                     return info
@@ -93,6 +128,22 @@ public actor InnerTubeClient {
             }
         }
         throw lastError
+    }
+
+    /// Obtains (and caches) the `visitorData` value that the VISIONOS player client needs.
+    private func ensureVisitorData(forceRefresh: Bool = false) async -> String? {
+        if !forceRefresh, let visitorData, !visitorData.isEmpty {
+            return visitorData
+        }
+        guard let data = try? await post(endpoint: "browse", body: ["browseId": "FEmusic_home"], client: Self.webClient),
+              let root = try? InnerTubeParser.jsonObject(data),
+              let context = root["responseContext"] as? [String: Any],
+              let value = context["visitorData"] as? String,
+              !value.isEmpty else {
+            return visitorData
+        }
+        visitorData = value
+        return value
     }
 
     // MARK: - Transport
@@ -116,7 +167,9 @@ public actor InnerTubeClient {
         request.setValue("1", forHTTPHeaderField: "X-Goog-Api-Format-Version")
         request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        let clientName = client["clientName"] as? String
+        let headerUserAgent = clientName == "VISIONOS" ? Self.visionOSUserAgent : Self.userAgent
+        request.setValue(headerUserAgent, forHTTPHeaderField: "User-Agent")
         if let cookie = cookie(), let normalized = CookieHeader.normalize(cookie) {
             request.setValue(normalized, forHTTPHeaderField: "Cookie")
         }

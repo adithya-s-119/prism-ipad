@@ -16,50 +16,31 @@ struct NowPlayingView: View {
     @State private var showLyricsSearch = false
 
     var body: some View {
-        ZStack {
-            backdrop
-            if let track = model.player.currentTrack {
-                GeometryReader { proxy in
-                    let isWide = proxy.size.width >= 900
+        GeometryReader { proxy in
+            ZStack {
+                backdrop
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+                if let track = model.player.currentTrack {
+                    content(for: track, size: proxy.size)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: 64)
-                        if isWide {
-                            HStack(alignment: .top, spacing: 28) {
-                                artworkColumn(
-                                    track: track,
-                                    size: min(proxy.size.height * 0.62, proxy.size.width * 0.36, 460)
-                                )
-                                rightColumn(track: track)
-                            }
-                            .padding(.horizontal, 28)
-                            .padding(.bottom, 20)
-                        } else {
-                            ScrollView {
-                                VStack(spacing: 16) {
-                                    artworkColumn(track: track, size: min(proxy.size.width * 0.55, 320))
-                                    controlsBlock(track: track)
-                                    panel
-                                        .frame(height: 380)
-                                }
-                                .padding(.horizontal, 24)
-                                .padding(.bottom, 24)
-                            }
-                        }
+                        topBar(track: track)
+                        Spacer(minLength: 0)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-                }
-                VStack(spacing: 0) {
-                    topBar(track: track)
-                    Spacer(minLength: 0)
-                }
-            } else {
-                VStack(spacing: 16) {
-                    Text("Nothing playing")
-                        .font(.title2.weight(.semibold))
-                    Button("Close") { dismiss() }
-                        .glassButtonStyle()
+                } else {
+                    VStack(spacing: 16) {
+                        Text("Nothing playing")
+                            .font(.title2.weight(.semibold))
+                        Button("Close") { dismiss() }
+                            .glassButtonStyle()
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
         .preferredColorScheme(.dark)
         .onChange(of: model.player.currentTrack) { _, _ in
@@ -68,6 +49,43 @@ struct NowPlayingView: View {
         }
         .sheet(isPresented: $showLyricsSearch) {
             LyricsSearchSheet()
+        }
+    }
+
+    // MARK: - Layout
+
+    private func content(for track: Track, size: CGSize) -> some View {
+        let isWide = size.width >= 900
+        let topInset: CGFloat = 64
+        let horizontalInset: CGFloat = 24
+        let contentWidth = min(max(size.width - horizontalInset * 2, 320), 1160)
+        let wideArtwork = min(
+            max((size.height - topInset - 28) * 0.58, 160),
+            min(contentWidth * 0.38, 430)
+        )
+        return VStack(spacing: 0) {
+            Color.clear.frame(height: topInset)
+            if isWide {
+                HStack(alignment: .top, spacing: 28) {
+                    artworkColumn(track: track, size: wideArtwork)
+                        .frame(width: wideArtwork, alignment: .center)
+                    rightColumn(track: track)
+                }
+                .frame(width: contentWidth)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 20)
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        artworkColumn(track: track, size: min(size.width * 0.55, 320))
+                        controlsBlock(track: track)
+                        panel
+                            .frame(height: 380)
+                    }
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.bottom, 24)
+                }
+            }
         }
     }
 
@@ -100,16 +118,16 @@ struct NowPlayingView: View {
                     .padding(.vertical, 4)
             }
             .glassButtonStyle()
+            .fixedSize()
+            .layoutPriority(1)
             .accessibilityLabel("Back")
-
-            Spacer(minLength: 8)
 
             Text(track.title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-
-            Spacer(minLength: 8)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .center)
 
             Menu {
                 Button {
@@ -133,6 +151,8 @@ struct NowPlayingView: View {
                     .frame(width: 40, height: 40)
             }
             .glassButtonStyle()
+            .fixedSize()
+            .layoutPriority(1)
             .accessibilityLabel("Track options")
         }
         .padding(.horizontal, 20)
@@ -158,7 +178,6 @@ struct NowPlayingView: View {
     private func artworkColumn(track: Track, size: CGFloat) -> some View {
         ArtworkView(url: track.thumbnailURL, size: size, cornerRadius: 24)
             .shadow(color: .black.opacity(0.5), radius: 30, y: 14)
-            .frame(maxWidth: .infinity)
     }
 
     private func rightColumn(track: Track) -> some View {
@@ -179,6 +198,8 @@ struct NowPlayingView: View {
                     .font(.title2.weight(.bold))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity)
                 Text(track.artist)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
