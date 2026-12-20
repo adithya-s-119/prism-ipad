@@ -45,6 +45,7 @@ struct HomeView: View {
             }
             .refreshable { await load(force: true) }
             .task { await load() }
+            .prismNavigationBackgroundClear()
         }
     }
 

@@ -299,11 +299,14 @@ struct RootView: View {
     }
 
     private var topNavigationLayout: some View {
-        VStack(spacing: 0) {
-            topTabBar
-            detailContent
+        ZStack {
+            PrismBackground()
+            VStack(spacing: 0) {
+                topTabBar
+                detailView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var detailContent: some View {
@@ -340,7 +343,6 @@ struct RootView: View {
             }
         }
         .frame(height: 56)
-        .background(.ultraThinMaterial)
         .overlay(alignment: .bottom) {
             Divider().opacity(0.35)
         }

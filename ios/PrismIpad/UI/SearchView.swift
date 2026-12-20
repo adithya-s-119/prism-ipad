@@ -50,6 +50,7 @@ struct SearchView: View {
             .navigationDestination(for: CollectionRoute.self) { route in
                 CollectionView(browseId: route.browseId, fallbackTitle: route.title, params: route.params)
             }
+            .prismNavigationBackgroundClear()
         }
     }
 

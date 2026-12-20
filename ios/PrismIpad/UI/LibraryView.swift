@@ -64,6 +64,7 @@ struct LibraryView: View {
                     await model.syncLibrary()
                 }
             }
+            .prismNavigationBackgroundClear()
         }
     }
 
@@ -458,6 +459,7 @@ struct LikedSongsListView: View {
         }
         .navigationTitle("Liked Songs")
         .navigationBarTitleDisplayMode(.inline)
+        .prismNavigationBackgroundClear()
     }
 }
 
@@ -492,5 +494,6 @@ struct HistoryListView: View {
         }
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
+        .prismNavigationBackgroundClear()
     }
 }

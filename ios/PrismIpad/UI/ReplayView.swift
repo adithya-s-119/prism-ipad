@@ -82,6 +82,7 @@ struct ReplayView: View {
                 .padding(.vertical, 16)
             }
             .navigationTitle("Replay")
+            .prismNavigationBackgroundClear()
         }
     }
 

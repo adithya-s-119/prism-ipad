@@ -50,6 +50,7 @@ struct ExploreView: View {
             }
             .refreshable { await load(force: true) }
             .task { await load(force: false) }
+            .prismNavigationBackgroundClear()
         }
     }
 

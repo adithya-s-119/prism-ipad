@@ -119,6 +119,7 @@ struct CollectionView: View {
             }
         }
         .task(id: browseId + "|" + (params ?? "")) { await load(force: false) }
+        .prismNavigationBackgroundClear()
     }
 
     @ViewBuilder

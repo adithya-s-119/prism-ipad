@@ -49,6 +49,7 @@ struct PlaylistDetailView: View {
         .navigationTitle(playlist?.name ?? "Playlist")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
+        .prismNavigationBackgroundClear()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button {
