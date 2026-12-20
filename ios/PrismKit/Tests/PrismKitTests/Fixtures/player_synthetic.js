@@ -1,0 +1,1 @@
+var abc=function(a){a=a.split("");a.reverse();return a.join("")};var nfun=function(a){var b=a.split("");b.push("enhanced_except_");b.reverse();return b.join("")};
