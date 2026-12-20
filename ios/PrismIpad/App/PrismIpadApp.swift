@@ -2,9 +2,12 @@ import SwiftUI
 
 @main
 struct PrismIpadApp: App {
+    @State private var model = AppModel()
+
     var body: some Scene {
         WindowGroup {
-            Text("Prism")
+            RootView()
+                .environment(model)
         }
     }
 }

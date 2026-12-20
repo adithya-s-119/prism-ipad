@@ -1,0 +1,439 @@
+import AVFoundation
+import Foundation
+import MediaPlayer
+import Observation
+import PrismKit
+import UIKit
+
+@MainActor
+@Observable
+final class PlaybackController {
+    private(set) var queue = Queue()
+    private(set) var currentTrack: Track?
+    private(set) var isPlaying = false
+    var currentTime: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    private(set) var lyrics: Lyrics?
+    var errorMessage: String?
+    var lyricsEnabled = true
+    @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
+
+    private let client: InnerTubeClient
+    private let resolver: StreamResolver
+    private let lyricsClient: LyricsClient
+    private let player = AVPlayer()
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var failObserver: NSObjectProtocol?
+    @ObservationIgnored private var lyricsTask: Task<Void, Never>?
+    @ObservationIgnored private var manualLyricsTrackId: String?
+    @ObservationIgnored private var retryCount = 0
+    @ObservationIgnored private var nowPlayingArtworkKey: String?
+    @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
+
+    init(
+        client: InnerTubeClient,
+        resolver: StreamResolver = StreamResolver(),
+        lyricsClient: LyricsClient = LyricsClient()
+    ) {
+        self.client = client
+        self.resolver = resolver
+        self.lyricsClient = lyricsClient
+        player.automaticallyWaitsToMinimizeStalling = true
+        configureTimeObserver()
+        configureNotifications()
+        configureRemoteCommands()
+    }
+
+    // MARK: - Transport
+
+    func play(tracks: [Track], startAt index: Int) async {
+        guard !tracks.isEmpty else { return }
+        let safeIndex = tracks.indices.contains(index) ? index : 0
+        queue = Queue(tracks: tracks, startAt: safeIndex)
+        await startCurrentTrack()
+    }
+
+    func togglePlayPause() {
+        guard currentTrack != nil else { return }
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+        } else {
+            activateAudioSession()
+            player.play()
+            isPlaying = true
+        }
+        updateNowPlayingInfo()
+    }
+
+    func next() async {
+        guard let target = queue.next() else {
+            player.pause()
+            isPlaying = false
+            updateNowPlayingInfo()
+            return
+        }
+        if target == currentTrack {
+            restartCurrent()
+            return
+        }
+        await startCurrentTrack()
+    }
+
+    func previous() async {
+        guard let target = queue.previous() else { return }
+        if target == currentTrack {
+            restartCurrent()
+            return
+        }
+        await startCurrentTrack()
+    }
+
+    func jump(to index: Int) async {
+        guard queue.jump(to: index) != nil else { return }
+        await startCurrentTrack()
+    }
+
+    func seek(to time: TimeInterval) {
+        let upperBound = duration > 0 ? duration : time
+        let clamped = max(0, min(time, upperBound))
+        player.seek(
+            to: CMTime(seconds: clamped, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+        currentTime = clamped
+        updateNowPlayingInfo()
+    }
+
+    func playNext(_ track: Track) {
+        queue.playNext(track)
+    }
+
+    func enqueue(_ track: Track) {
+        queue.append(track)
+    }
+
+    func toggleShuffle() {
+        queue.toggleShuffle()
+    }
+
+    func cycleRepeat() {
+        queue.cycleRepeat()
+    }
+
+    // MARK: - Lyrics
+
+    func searchLyrics(query: String, artist: String?) async -> [LyricsSearchResult] {
+        (try? await lyricsClient.search(query: query, artist: artist)) ?? []
+    }
+
+    func chooseLyrics(_ result: LyricsSearchResult) {
+        manualLyricsTrackId = currentTrack?.videoId
+        lyricsTask?.cancel()
+        lyrics = result.synced
+    }
+
+    func setLyricsEnabled(_ enabled: Bool) {
+        lyricsEnabled = enabled
+        guard let track = currentTrack else { return }
+        if enabled {
+            loadLyricsIfNeeded(for: track)
+        } else {
+            lyricsTask?.cancel()
+            lyrics = nil
+        }
+    }
+
+    // MARK: - Track loading
+
+    private func restartCurrent() {
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        currentTime = 0
+        activateAudioSession()
+        player.play()
+        isPlaying = true
+        updateNowPlayingInfo()
+    }
+
+    private func startCurrentTrack() async {
+        guard let track = queue.current else { return }
+        currentTrack = track
+        currentTime = 0
+        duration = TimeInterval(track.durationSeconds ?? 0)
+        retryCount = 0
+        manualLyricsTrackId = nil
+        lyrics = nil
+        errorMessage = nil
+        nowPlayingArtworkKey = nil
+        nowPlayingArtwork = nil
+        onTrackStarted?(track)
+        updateNowPlayingInfo()
+        loadLyricsIfNeeded(for: track)
+        await resolveAndPlay(track: track, resumeAt: nil)
+    }
+
+    private func resolveAndPlay(track: Track, resumeAt: TimeInterval?) async {
+        do {
+            let info = try await client.player(videoId: track.videoId)
+            let stream = try await resolver.resolve(info, quality: currentQuality())
+            guard currentTrack?.videoId == track.videoId else { return }
+            attachAndPlay(url: stream.url, resumeAt: resumeAt)
+            if duration <= 0, let infoDuration = info.durationSeconds {
+                duration = TimeInterval(infoDuration)
+            }
+            updateNowPlayingInfo()
+        } catch {
+            guard currentTrack?.videoId == track.videoId else { return }
+            isPlaying = false
+            errorMessage = "Couldn't play this track: \(error.localizedDescription)"
+            updateNowPlayingInfo()
+        }
+    }
+
+    private func attachAndPlay(url: URL, resumeAt: TimeInterval?) {
+        let item = AVPlayerItem(url: url)
+        observeStatus(of: item)
+        player.replaceCurrentItem(with: item)
+        activateAudioSession()
+        if let resumeAt, resumeAt > 0 {
+            player.seek(
+                to: CMTime(seconds: resumeAt, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
+            currentTime = resumeAt
+        }
+        player.play()
+        isPlaying = true
+    }
+
+    // MARK: - Failure handling
+
+    private func handleFailure(error: Error?, statusCode: Int?) async {
+        guard let track = currentTrack else { return }
+        let code = statusCode ?? Self.statusCode(from: error)
+        if StreamResolver.shouldRetry(statusCode: code ?? -1, attempts: retryCount) {
+            retryCount += 1
+            let resumeAt = currentTime
+            do {
+                let info = try await client.player(videoId: track.videoId)
+                let stream = try await resolver.resolve(info, quality: currentQuality())
+                guard currentTrack?.videoId == track.videoId else { return }
+                attachAndPlay(url: stream.url, resumeAt: resumeAt)
+                updateNowPlayingInfo()
+                return
+            } catch {
+                isPlaying = false
+                errorMessage = "Playback stopped: \(error.localizedDescription)"
+                updateNowPlayingInfo()
+                return
+            }
+        }
+        isPlaying = false
+        errorMessage = "Playback stopped: \(error?.localizedDescription ?? "the stream was refused")"
+        updateNowPlayingInfo()
+    }
+
+    private func handleTrackEnded() async {
+        guard currentTrack != nil, let target = queue.next() else {
+            isPlaying = false
+            updateNowPlayingInfo()
+            return
+        }
+        if queue.repeatMode == .one || target == currentTrack {
+            restartCurrent()
+            return
+        }
+        await startCurrentTrack()
+    }
+
+    private static func statusCode(from error: Error?) -> Int? {
+        guard let error else { return nil }
+        let nsError = error as NSError
+        if nsError.code == 403 { return 403 }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.code == 403 {
+            return 403
+        }
+        return nil
+    }
+
+    // MARK: - Observers
+
+    private func configureTimeObserver() {
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            let seconds = time.seconds
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if seconds.isFinite {
+                    self.currentTime = max(0, seconds)
+                }
+                if let item = self.player.currentItem {
+                    let itemDuration = item.duration.seconds
+                    if itemDuration.isFinite, itemDuration > 0 {
+                        self.duration = itemDuration
+                    }
+                }
+            }
+        }
+    }
+
+    private func configureNotifications() {
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.handleTrackEnded()
+            }
+        }
+        failObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let nsError = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+            let code = nsError?.code
+            Task { @MainActor [weak self] in
+                await self?.handleFailure(error: nsError, statusCode: code)
+            }
+        }
+    }
+
+    private func observeStatus(of item: AVPlayerItem) {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let nsError = item.error.map { $0 as NSError }
+            let code = nsError?.code
+            Task { @MainActor [weak self] in
+                await self?.handleFailure(error: nsError, statusCode: code)
+            }
+        }
+    }
+
+    // MARK: - Remote commands
+
+    private func configureRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        _ = center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resumeFromRemote() }
+            return .success
+        }
+        _ = center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pauseFromRemote() }
+            return .success
+        }
+        _ = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        }
+        _ = center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.next() }
+            return .success
+        }
+        _ = center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in await self?.previous() }
+            return .success
+        }
+        _ = center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            let position = positionEvent.positionTime
+            Task { @MainActor in self?.seek(to: position) }
+            return .success
+        }
+    }
+
+    private func resumeFromRemote() {
+        guard currentTrack != nil, !isPlaying else { return }
+        activateAudioSession()
+        player.play()
+        isPlaying = true
+        updateNowPlayingInfo()
+    }
+
+    private func pauseFromRemote() {
+        guard isPlaying else { return }
+        player.pause()
+        isPlaying = false
+        updateNowPlayingInfo()
+    }
+
+    // MARK: - Audio session and now playing
+
+    private func activateAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            errorMessage = "Audio session error: \(error.localizedDescription)"
+        }
+    }
+
+    private func currentQuality() -> AudioQuality {
+        let raw = UserDefaults.standard.string(forKey: "audioQuality") ?? AudioQuality.high.rawValue
+        return AudioQuality(rawValue: raw) ?? .high
+    }
+
+    private func updateNowPlayingInfo() {
+        guard let track = currentTrack else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+        ]
+        if let artwork = nowPlayingArtwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        loadArtworkIfNeeded(for: track)
+    }
+
+    private func loadArtworkIfNeeded(for track: Track) {
+        guard let url = track.thumbnailURL, nowPlayingArtworkKey != track.videoId else { return }
+        nowPlayingArtworkKey = track.videoId
+        nowPlayingArtwork = nil
+        Task { [weak self] in
+            guard let self else { return }
+            guard let image = await Self.loadImage(from: url) else { return }
+            guard self.currentTrack?.videoId == track.videoId else { return }
+            self.nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.updateNowPlayingInfo()
+        }
+    }
+
+    nonisolated private static func loadImage(from url: URL) async -> UIImage? {
+        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        return UIImage(data: data)
+    }
+
+    // MARK: - Lyrics loading
+
+    private func loadLyricsIfNeeded(for track: Track) {
+        lyricsTask?.cancel()
+        guard lyricsEnabled else {
+            lyrics = nil
+            return
+        }
+        lyricsTask = Task { [weak self] in
+            guard let self else { return }
+            let fetched = try? await self.lyricsClient.lyrics(for: track)
+            guard !Task.isCancelled else { return }
+            guard self.currentTrack?.videoId == track.videoId else { return }
+            guard self.manualLyricsTrackId != track.videoId else { return }
+            self.lyrics = fetched
+        }
+    }
+}
