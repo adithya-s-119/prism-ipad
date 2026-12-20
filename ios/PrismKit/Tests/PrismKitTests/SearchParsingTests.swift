@@ -80,6 +80,27 @@ final class SearchParsingTests: XCTestCase {
             print("CONTENTS_KEYS", c.keys.sorted())
         }
 
+        if let roundTrip = roundTrip {
+            print("SECTIONS_COUNT", InnerTubeParser.searchSections(in: roundTrip).count)
+            if let c = roundTrip["contents"] as? [String: Any],
+               let t = c["tabbedSearchResultsRenderer"] as? [String: Any] {
+                print("TABBED_KEYS", t.keys.sorted(), "TABS_COUNT", (t["tabs"] as? [Any])?.count ?? -1)
+                if let rawTabs = t["tabs"] as? [Any], let first = rawTabs.first as? [String: Any] {
+                    print("FIRST_TAB_KEYS", first.keys.sorted())
+                    if let tr = first["tabRenderer"] as? [String: Any] {
+                        print("TAB_RENDERER_KEYS", tr.keys.sorted())
+                        if let content = tr["content"] as? [String: Any] {
+                            print("TAB_CONTENT_KEYS", content.keys.sorted())
+                        }
+                    }
+                }
+                let typedTabs = t["tabs"] as? [[String: Any]]
+                print("TYPED_TABS_COUNT", typedTabs?.count ?? -1)
+            }
+        }
+        let dbg = try InnerTubeParser.parseSearch(mutated)
+        print("DBG_PARSE", dbg.songs.count, dbg.albums.count, dbg.artists.count, dbg.playlists.count)
+
         let results = try InnerTubeParser.parseSearch(mutated)
         XCTAssertEqual(results.songs.count, baseline.songs.count - 1)
         XCTAssertFalse(results.songs.contains { $0.videoId == "dQw4w9WgXcQ" })
