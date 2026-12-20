@@ -248,7 +248,13 @@ private struct KaraokeLineContent: View {
                     .lineSpacing(fontSize * 0.18)
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                FlowLayout(horizontalSpacing: 0, verticalSpacing: fontSize * 0.22, bold: isActive) {
+                FlowLayout(
+                    horizontalSpacing: 0,
+                    verticalSpacing: fontSize * 0.22,
+                    fontSize: fontSize,
+                    bold: isActive,
+                    contentKey: "\(line.parts.count)|\(line.text)"
+                ) {
                     ForEach(words) { word in
                         KaraokeWordView(
                             word: word,
@@ -381,26 +387,34 @@ private struct KaraokePartView: View {
 }
 
 /// Wrapping layout for lyric words, centering each row. Word sizes are cached so the per-frame
-/// fill updates don't re-measure text; the cache is refreshed when the active line switches
-/// between semibold (inactive) and bold (active).
+/// fill updates don't re-measure text; the cache key covers the font size, weight and line
+/// content so it refreshes when the lyrics column settles or a line becomes active. Without
+/// the font-size component, unplayed lines kept widths measured during the first (smaller)
+/// layout pass and their words overlapped until the line became active.
 struct FlowLayout: Layout {
     var horizontalSpacing: CGFloat = 0
     var verticalSpacing: CGFloat = 4
+    var fontSize: CGFloat = 0
     var bold: Bool = false
+    var contentKey: String = ""
 
     struct Cache {
         var sizes: [CGSize] = []
-        var bold: Bool = false
+        var key: String = ""
+    }
+
+    private var cacheKey: String {
+        "\(contentKey)|\(fontSize)|\(bold)|\(horizontalSpacing)|\(verticalSpacing)"
     }
 
     func makeCache(subviews: Subviews) -> Cache {
-        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) }, bold: bold)
+        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) }, key: cacheKey)
     }
 
     func updateCache(_ cache: inout Cache, subviews: Subviews) {
-        if cache.sizes.count != subviews.count || cache.bold != bold {
+        if cache.key != cacheKey || cache.sizes.count != subviews.count {
             cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-            cache.bold = bold
+            cache.key = cacheKey
         }
     }
 
@@ -422,12 +436,12 @@ struct FlowLayout: Layout {
     }
 
     private func resolvedSizes(subviews: Subviews, cache: inout Cache) -> [CGSize] {
-        if cache.sizes.count == subviews.count, cache.bold == bold {
+        if cache.key == cacheKey, cache.sizes.count == subviews.count {
             return cache.sizes
         }
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         cache.sizes = sizes
-        cache.bold = bold
+        cache.key = cacheKey
         return sizes
     }
 
