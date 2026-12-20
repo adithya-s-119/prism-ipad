@@ -171,12 +171,23 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 4)
 
+            if model.player.isLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading audio…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+
             if let error = model.player.errorMessage {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                     Text(error)
                         .font(.caption)
-                        .lineLimit(3)
+                        .lineLimit(4)
+                        .textSelection(.enabled)
                 }
                 .foregroundStyle(.orange)
                 .padding(10)

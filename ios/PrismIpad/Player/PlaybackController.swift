@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import MediaPlayer
 import Observation
+import os
 import PrismKit
 import UIKit
 
@@ -11,6 +12,7 @@ final class PlaybackController {
     private(set) var queue = Queue()
     private(set) var currentTrack: Track?
     private(set) var isPlaying = false
+    private(set) var isLoading = false
     var currentTime: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
     private(set) var lyrics: Lyrics?
@@ -22,7 +24,9 @@ final class PlaybackController {
     private let resolver: StreamResolver
     private let lyricsClient: LyricsClient
     private let player = AVPlayer()
+    @ObservationIgnored private let log = Logger(subsystem: "com.prism.music.ios", category: "playback")
     @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var timeControlObservation: NSKeyValueObservation?
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var failObserver: NSObjectProtocol?
@@ -44,6 +48,7 @@ final class PlaybackController {
         self.lyricsClient = lyricsClient
         player.automaticallyWaitsToMinimizeStalling = true
         configureTimeObserver()
+        configureTimeControlObserver()
         configureNotifications()
         configureRemoteCommands()
     }
@@ -74,6 +79,7 @@ final class PlaybackController {
         guard let track = currentTrack else { return }
         let item = player.currentItem
         if item == nil || item?.status == .failed {
+            log.info("play pressed with no usable item; re-resolving video=\(track.videoId, privacy: .public)")
             errorMessage = nil
             retryCount = 0
             let resumeAt = currentTime > 0 ? currentTime : nil
@@ -82,6 +88,7 @@ final class PlaybackController {
             }
             return
         }
+        log.info("resuming playback")
         activateAudioSession()
         player.play()
         isPlaying = true
@@ -195,6 +202,8 @@ final class PlaybackController {
             player.replaceCurrentItem(with: nil)
         }
         isPlaying = false
+        isLoading = true
+        log.info("start track video=\(track.videoId, privacy: .public) durationHint=\(track.durationSeconds ?? -1, privacy: .public)")
         onTrackStarted?(track)
         updateNowPlayingInfo()
         loadLyricsIfNeeded(for: track)
@@ -202,10 +211,24 @@ final class PlaybackController {
     }
 
     private func resolveAndPlay(track: Track, resumeAt: TimeInterval?) async {
+        isLoading = true
+        log.info("resolve begin video=\(track.videoId, privacy: .public) quality=\(self.currentQuality().rawValue, privacy: .public)")
         do {
             let info = try await client.player(videoId: track.videoId)
+            let formatSummary = info.formats
+                .filter(\.isAudioOnly)
+                .map { "\($0.itag):\($0.bitrate):\($0.url != nil ? "url" : "cipher")" }
+                .joined(separator: ",")
+            log.info("player ok video=\(track.videoId, privacy: .public) formats=\(info.formats.count, privacy: .public) audio=\(formatSummary, privacy: .public) js=\(info.playerJSURL != nil ? "yes" : "no", privacy: .public)")
             let stream = try await resolver.resolve(info, quality: currentQuality())
-            guard currentTrack?.videoId == track.videoId else { return }
+            guard currentTrack?.videoId == track.videoId else {
+                log.info("resolve dropped: track changed video=\(track.videoId, privacy: .public)")
+                return
+            }
+            let host = stream.url.host ?? "-"
+            let scheme = stream.url.scheme ?? "-"
+            log.info("resolved mime=\(stream.mimeType, privacy: .public) bitrate=\(stream.bitrate, privacy: .public) scheme=\(scheme, privacy: .public) host=\(host, privacy: .public)")
+            isLoading = false
             attachAndPlay(url: stream.url, resumeAt: resumeAt)
             errorMessage = nil
             if duration <= 0, let infoDuration = info.durationSeconds {
@@ -214,7 +237,10 @@ final class PlaybackController {
             updateNowPlayingInfo()
         } catch {
             guard currentTrack?.videoId == track.videoId else { return }
+            isLoading = false
             isPlaying = false
+            let summary = Self.errorSummary(error)
+            log.error("resolve failed video=\(track.videoId, privacy: .public) error=\(summary, privacy: .public)")
             errorMessage = "Couldn't play this track: \(error.localizedDescription)"
             updateNowPlayingInfo()
         }
@@ -224,6 +250,7 @@ final class PlaybackController {
         itemGeneration &+= 1
         let generation = itemGeneration
         let item = AVPlayerItem(url: url)
+        log.info("attach gen=\(generation, privacy: .public) host=\(url.host ?? "-", privacy: .public) resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
         errorMessage = nil
@@ -238,6 +265,7 @@ final class PlaybackController {
         }
         player.play()
         isPlaying = true
+        log.info("play requested gen=\(generation, privacy: .public)")
     }
 
     // MARK: - Failure handling
@@ -258,7 +286,10 @@ final class PlaybackController {
         defer { isHandlingFailure = false }
 
         let code = statusCode ?? Self.statusCode(from: error)
-        if StreamResolver.shouldRetry(statusCode: code, attempts: retryCount) {
+        let summary = Self.errorSummary(error)
+        let willRetry = StreamResolver.shouldRetry(statusCode: code, attempts: retryCount)
+        log.error("failure video=\(track.videoId, privacy: .public) code=\(code ?? -1, privacy: .public) retryCount=\(self.retryCount, privacy: .public) willRetry=\(willRetry ? "yes" : "no", privacy: .public) error=\(summary, privacy: .public)")
+        if willRetry {
             retryCount += 1
             let resumeAt = currentTime
             do {
@@ -271,6 +302,8 @@ final class PlaybackController {
             } catch {
                 guard currentTrack?.videoId == track.videoId else { return }
                 isPlaying = false
+                let retrySummary = Self.errorSummary(error)
+                log.error("retry resolve failed error=\(retrySummary, privacy: .public)")
                 errorMessage = "Playback stopped: \(error.localizedDescription)"
                 updateNowPlayingInfo()
                 return
@@ -283,6 +316,7 @@ final class PlaybackController {
 
     private func handleTrackEnded() async {
         guard currentTrack != nil else { return }
+        log.info("track ended")
         // Repeat-one always restarts the current song on auto-advance, even mid-queue.
         if queue.repeatMode == .one {
             restartCurrent()
@@ -358,13 +392,61 @@ final class PlaybackController {
     private func observeStatus(of item: AVPlayerItem, generation: Int) {
         itemStatusObservation?.invalidate()
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
+            let status = item.status
             let nsError = item.error.map { $0 as NSError }
             let code = nsError?.code
+            let statusText: String
+            switch status {
+            case .unknown: statusText = "unknown"
+            case .readyToPlay: statusText = "readyToPlay"
+            case .failed: statusText = "failed"
+            @unknown default: statusText = "other"
+            }
+            let summary = PlaybackController.errorSummary(nsError)
             Task { @MainActor [weak self] in
-                await self?.handleFailure(error: nsError, statusCode: code, generation: generation)
+                guard let self else { return }
+                guard generation == self.itemGeneration else { return }
+                self.log.info("item status=\(statusText, privacy: .public) gen=\(generation, privacy: .public) error=\(summary, privacy: .public)")
+                guard status == .failed else { return }
+                await self.handleFailure(error: nsError, statusCode: code, generation: generation)
             }
         }
+    }
+
+    private func configureTimeControlObserver() {
+        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            let reason = player.reasonForWaitingToPlay?.rawValue ?? "-"
+            let name: String
+            switch status {
+            case .paused: name = "paused"
+            case .waitingToPlayAtSpecifiedRate: name = "waiting"
+            case .playing: name = "playing"
+            @unknown default: name = "other"
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.log.info("timeControl=\(name, privacy: .public) reason=\(reason, privacy: .public)")
+            }
+        }
+    }
+
+    /// Domain/code chain plus a URL-sanitized description for syslog diagnostics.
+    nonisolated static func errorSummary(_ error: Error?) -> String {
+        guard let error else { return "none" }
+        let nsError = error as NSError
+        var parts: [String] = ["\(nsError.domain)(\(nsError.code))"]
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            parts.append("under=\(underlying.domain)(\(underlying.code))")
+        }
+        var description = nsError.localizedDescription.replacingOccurrences(of: "\n", with: " ")
+        description = description.replacingOccurrences(
+            of: #"https?://\S+"#,
+            with: "<url>",
+            options: .regularExpression
+        )
+        parts.append(String(description.prefix(140)))
+        return parts.joined(separator: " | ")
     }
 
     // MARK: - Remote commands
@@ -420,7 +502,10 @@ final class PlaybackController {
         do {
             try session.setCategory(.playback, mode: .default)
             try session.setActive(true)
+            log.info("audio session active")
         } catch {
+            let summary = Self.errorSummary(error)
+            log.error("audio session failed error=\(summary, privacy: .public)")
             errorMessage = "Audio session error: \(error.localizedDescription)"
         }
     }
