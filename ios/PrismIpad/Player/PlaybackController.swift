@@ -155,9 +155,10 @@ final class PlaybackController {
     private func playOrResume() {
         guard let track = currentTrack else { return }
         let item = player.currentItem
-        if item == nil || item?.status == .failed {
+        if item == nil || item?.status == .failed || errorMessage != nil {
             log.info("play pressed with no usable item; re-resolving video=\(track.videoId, privacy: .public)")
             errorMessage = nil
+            isLoading = true
             retryCount = 0
             let resumeAt = currentTime > 0 ? currentTime : nil
             Task { [weak self] in
@@ -166,6 +167,7 @@ final class PlaybackController {
             return
         }
         log.info("resuming playback")
+        errorMessage = nil
         activateAudioSession()
         player.play()
         isPlaying = true
@@ -484,7 +486,7 @@ final class PlaybackController {
         let generation = itemGeneration
         let retryAtStart = retryCount
         stallWatchdogTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled else { return }
             guard let self else { return }
             guard self.isPlaying,
@@ -570,7 +572,15 @@ final class PlaybackController {
 
         let code = Self.httpStatus(from: error) ?? (statusCode.flatMap { $0 > 0 ? $0 : nil }) ?? Self.statusCode(from: error)
         let summary = Self.errorSummary(error)
-        let willRetry = StreamResolver.shouldRetry(statusCode: code, attempts: retryCount)
+        let isTransientRecoverable: Bool
+        if let error {
+            isTransientRecoverable = (error as? RangeHTTPClientError) != nil
+        } else {
+            isTransientRecoverable = true
+        }
+        let willRetry = isTransientRecoverable
+            ? retryCount < 2
+            : StreamResolver.shouldRetry(statusCode: code, attempts: retryCount)
         log.error("failure video=\(track.videoId, privacy: .public) code=\(code ?? -1, privacy: .public) retryCount=\(self.retryCount, privacy: .public) willRetry=\(willRetry ? "yes" : "no", privacy: .public) error=\(summary, privacy: .public)")
         if willRetry {
             retryCount += 1
@@ -593,6 +603,7 @@ final class PlaybackController {
             }
         }
         isPlaying = false
+        player.pause()
         errorMessage = "Playback stopped: \(Self.failureReason(error: error, code: code))"
         updateNowPlayingInfo()
     }
@@ -797,6 +808,12 @@ final class PlaybackController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.log.info("timeControl=\(name, privacy: .public) reason=\(reason, privacy: .public)")
+                if status == .playing, !self.isPlaying || self.errorMessage != nil {
+                    // Audio started after a transient failure or retry: keep UI, widget and error state in sync.
+                    self.isPlaying = true
+                    self.errorMessage = nil
+                    self.updateNowPlayingInfo()
+                }
                 self.updateStallWatchdog(waiting: status == .waitingToPlayAtSpecifiedRate)
             }
         }

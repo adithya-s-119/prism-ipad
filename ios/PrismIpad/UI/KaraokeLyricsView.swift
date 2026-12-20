@@ -1,64 +1,73 @@
 import Combine
 import Foundation
+import QuartzCore
 import SwiftUI
 import PrismKit
 
-/// Word/syllable-synced karaoke lyrics: each timed word fills progressively with the live
-/// playback clock, the active line stays centered, other lines are dimmed, and tapping a
-/// line seeks to it. Line-synced lyrics highlight whole lines.
+/// Word/syllable-synced karaoke lyrics: the active line fills word by word on a 60 fps clock
+/// (isolated to just that line so the rest of the list, background and controls never re-layout
+/// per frame), the active line stays centered, other lines are dimmed, and tapping a line seeks.
 struct KaraokeLyricsView: View {
     let lyrics: Lyrics
 
     @Environment(AppModel.self) private var model
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
-    @State private var liveTime: TimeInterval = 0
+    @State private var activeIndex: Int?
     @State private var userScrolledRecently = false
-    @State private var scrollResetTask: Task<Void, Never>?
-    @State private var clock = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
+    @State private var lineClock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         GeometryReader { proxy in
             content(size: proxy.size)
         }
-        .onReceive(clock) { _ in
-            if model.player.isPlaying {
-                liveTime = model.player.livePosition
-            }
-        }
         .onAppear {
-            liveTime = model.player.livePosition
+            refreshActiveIndex()
+        }
+        .onReceive(lineClock) { _ in
+            if model.player.isPlaying {
+                refreshActiveIndex()
+            }
         }
         .onChange(of: model.player.currentTime) { _, _ in
             if !model.player.isPlaying {
-                liveTime = model.player.livePosition
+                refreshActiveIndex()
             }
         }
-        .onChange(of: model.player.isPlaying) { _, playing in
-            liveTime = model.player.livePosition
-            if !playing {
-                // Paused: the timer skips updates; resumes smoothly when playback resumes.
-                userScrolledRecently = false
-            }
+        .onChange(of: lyricsOffsetMs) { _, _ in
+            refreshActiveIndex()
+        }
+        .onChange(of: model.player.isPlaying) { _, _ in
+            refreshActiveIndex()
+        }
+    }
+
+    private func refreshActiveIndex() {
+        let time = model.player.livePosition - lyricsOffsetMs / 1000.0
+        let next = Self.activeLineIndex(in: lyrics.synced, time: time)
+        if next != activeIndex {
+            activeIndex = next
         }
     }
 
     private func content(size: CGSize) -> some View {
         let fontSize = min(max(size.width * 0.058, 21), 32)
-        let time = liveTime - lyricsOffsetMs / 1000.0
-        let activeIndex = Self.activeLineIndex(in: lyrics.synced, time: time)
         let verticalInset = max(size.height * 0.40, 70)
         return ScrollViewReader { proxy in
             ZStack(alignment: .top) {
                 ScrollView {
                     LazyVStack(alignment: .center, spacing: max(fontSize * 0.82, 18)) {
                         ForEach(Array(lyrics.synced.enumerated()), id: \.offset) { index, line in
-                            KaraokeLineView(
-                                line: line,
-                                time: time,
-                                isActive: index == activeIndex,
-                                hasPassed: activeIndex.map { index < $0 } ?? false,
-                                fontSize: fontSize
-                            )
+                            Group {
+                                if index == activeIndex {
+                                    ActiveKaraokeLineView(line: line, fontSize: fontSize)
+                                } else {
+                                    StaticKaraokeLineView(
+                                        line: line,
+                                        hasPassed: activeIndex.map { index < $0 } ?? false,
+                                        fontSize: fontSize
+                                    )
+                                }
+                            }
                             .id(index)
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -87,7 +96,6 @@ struct KaraokeLyricsView: View {
                             if !userScrolledRecently {
                                 userScrolledRecently = true
                             }
-                            scrollResetTask?.cancel()
                         }
                 )
 
@@ -124,7 +132,72 @@ struct KaraokeLyricsView: View {
     }
 }
 
-private struct KaraokeLineView: View {
+/// The active line: a lightweight 60 fps timer updates only this view's fill progress.
+private struct ActiveKaraokeLineView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
+    let line: LyricLine
+    let fontSize: CGFloat
+
+    @State private var liveTime: TimeInterval = 0
+    @State private var hostAnchor: CFTimeInterval = CACurrentMediaTime()
+    @State private var clock = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        KaraokeLineContent(
+            line: line,
+            time: liveTime - lyricsOffsetMs / 1000.0,
+            isActive: true,
+            hasPassed: false,
+            fontSize: fontSize
+        )
+        .onReceive(clock) { _ in
+            let now = CACurrentMediaTime()
+            if model.player.isPlaying {
+                // Advance on the smooth host clock between audio time samples, nudging
+                // toward AVPlayer's time so the soft fill edge glides at display refresh
+                // rate instead of stepping on audio-clock updates.
+                let sampled = model.player.livePosition
+                let predicted = liveTime + max(0, now - hostAnchor)
+                let delta = sampled - predicted
+                liveTime = abs(delta) > 0.25 ? sampled : predicted + delta * 0.08
+            }
+            hostAnchor = now
+        }
+        .onAppear {
+            liveTime = model.player.livePosition
+            hostAnchor = CACurrentMediaTime()
+        }
+        .onChange(of: model.player.currentTime) { _, _ in
+            if !model.player.isPlaying {
+                liveTime = model.player.livePosition
+                hostAnchor = CACurrentMediaTime()
+            }
+        }
+        .onChange(of: model.player.isPlaying) { _, _ in
+            liveTime = model.player.livePosition
+            hostAnchor = CACurrentMediaTime()
+        }
+    }
+}
+
+private struct StaticKaraokeLineView: View {
+    let line: LyricLine
+    let hasPassed: Bool
+    let fontSize: CGFloat
+
+    var body: some View {
+        KaraokeLineContent(
+            line: line,
+            time: 0,
+            isActive: false,
+            hasPassed: hasPassed,
+            fontSize: fontSize
+        )
+    }
+}
+
+private struct KaraokeLineContent: View {
     let line: LyricLine
     let time: TimeInterval
     let isActive: Bool
@@ -155,7 +228,6 @@ private struct KaraokeLineView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: isActive)
     }
 }
 
@@ -170,57 +242,107 @@ private struct KaraokePartView: View {
         part.text.replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
-    private var progress: CGFloat {
+    private var progress: Double {
         guard isActiveLine else { return 0 }
         let duration = max(part.endTime - part.time, 0.06)
         let value = (time - part.time) / duration
         guard value.isFinite else { return 0 }
-        return CGFloat(min(max(value, 0), 1))
+        return min(max(value, 0), 1)
+    }
+
+    /// 0 at the start and end of a word, peaking mid-word: drives the Spicy-style lift/glow.
+    private var wave: Double {
+        guard isActiveLine, progress > 0, progress < 1 else { return 0 }
+        return sin(Double.pi * progress)
     }
 
     var body: some View {
         let font = Font.system(size: fontSize, weight: isActiveLine ? .bold : .semibold)
-        ZStack(alignment: .leading) {
+        let lift = CGFloat(wave)
+        if isActiveLine {
             Text(displayText)
                 .font(font)
-                .foregroundStyle(baseColor)
-            if isActiveLine, progress > 0 {
-                Text(displayText)
-                    .font(font)
-                    .foregroundStyle(Color.primary)
-                    .mask(alignment: .leading) {
-                        GeometryReader { geometry in
-                            Rectangle()
-                                .frame(width: geometry.size.width * progress, height: geometry.size.height)
-                        }
-                    }
-            }
+                .foregroundStyle(activeFill)
+                .scaleEffect(1 + 0.045 * lift, anchor: .center)
+                .offset(y: -fontSize * 0.055 * lift)
+                .shadow(
+                    color: Color.primary.opacity(0.32 * wave),
+                    radius: fontSize * 0.14 * lift
+                )
+        } else {
+            Text(displayText)
+                .font(font)
+                .foregroundStyle(Color.primary.opacity(hasPassed ? 0.22 : 0.34))
         }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
-    private var baseColor: Color {
-        if isActiveLine {
-            return Color.primary.opacity(0.40)
+    /// Spicy Lyrics-style karaoke fill: a soft 20%-wide edge sweeps across the word from -20%
+    /// (fully unsung at word start) to 100% (fully sung at word end), with white on the sung
+    /// side and translucent white on the unsung side. Edge positions are in fractions of the
+    /// word's own width.
+    private var activeFill: LinearGradient {
+        let edgeWidth = 0.20
+        let lit = 1.0
+        let dim = 0.38
+        let p = Double(min(max(progress, 0), 1))
+        let edgeStart = -edgeWidth + (1.0 + edgeWidth) * p
+
+        func alpha(at x: Double) -> Double {
+            if x <= edgeStart { return lit }
+            if x >= edgeStart + edgeWidth { return dim }
+            let t = (x - edgeStart) / edgeWidth
+            return lit + (dim - lit) * t
         }
-        return Color.primary.opacity(hasPassed ? 0.22 : 0.34)
+
+        var stops: [Gradient.Stop] = []
+        stops.append(.init(color: Color.primary.opacity(alpha(at: 0)), location: 0))
+        if edgeStart > 0, edgeStart < 1 {
+            stops.append(.init(color: Color.primary.opacity(lit), location: CGFloat(edgeStart)))
+        }
+        let edgeEnd = edgeStart + edgeWidth
+        if edgeEnd > 0, edgeEnd < 1 {
+            stops.append(.init(color: Color.primary.opacity(dim), location: CGFloat(edgeEnd)))
+        }
+        stops.append(.init(color: Color.primary.opacity(alpha(at: 1)), location: 1))
+
+        return LinearGradient(
+            gradient: Gradient(stops: stops),
+            startPoint: .leading,
+            endPoint: .trailing
+        )
     }
 }
 
-/// Wrapping layout for lyric word tokens, centering each row.
+/// Wrapping layout for lyric word tokens, centering each row. Token sizes are cached so the
+/// per-frame fill updates don't re-measure text.
 struct FlowLayout: Layout {
     var horizontalSpacing: CGFloat = 0
     var verticalSpacing: CGFloat = 4
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        return arrange(subviews: subviews, maxWidth: maxWidth).size
+    struct Cache {
+        var sizes: [CGSize] = []
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let arrangement = arrange(subviews: subviews, maxWidth: bounds.width)
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        if cache.sizes.count != subviews.count {
+            cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let sizes = resolvedSizes(subviews: subviews, cache: &cache)
+        return arrange(sizes: sizes, maxWidth: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let sizes = resolvedSizes(subviews: subviews, cache: &cache)
+        let arrangement = arrange(sizes: sizes, maxWidth: bounds.width)
         for (index, origin) in arrangement.origins.enumerated() {
-            let size = arrangement.sizes[index]
+            let size = sizes[index]
             subviews[index].place(
                 at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
                 proposal: ProposedViewSize(width: size.width, height: size.height)
@@ -228,13 +350,18 @@ struct FlowLayout: Layout {
         }
     }
 
-    private func arrange(
-        subviews: Subviews,
-        maxWidth: CGFloat
-    ) -> (size: CGSize, origins: [CGPoint], sizes: [CGSize]) {
-        let count = subviews.count
-        guard count > 0 else { return (.zero, [], []) }
-        let sizes = (0..<count).map { subviews[$0].sizeThatFits(.unspecified) }
+    private func resolvedSizes(subviews: Subviews, cache: inout Cache) -> [CGSize] {
+        if cache.sizes.count == subviews.count {
+            return cache.sizes
+        }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        cache.sizes = sizes
+        return sizes
+    }
+
+    private func arrange(sizes: [CGSize], maxWidth: CGFloat) -> (size: CGSize, origins: [CGPoint]) {
+        let count = sizes.count
+        guard count > 0 else { return (.zero, []) }
         let finiteWidth = maxWidth.isFinite && maxWidth > 0
         let widthLimit = finiteWidth ? maxWidth : .greatestFiniteMagnitude
 
@@ -273,6 +400,6 @@ struct FlowLayout: Layout {
         }
         let totalHeight = max(y - verticalSpacing, 0)
         let totalWidth = finiteWidth ? maxWidth : widestRow
-        return (CGSize(width: totalWidth, height: totalHeight), origins, sizes)
+        return (CGSize(width: totalWidth, height: totalHeight), origins)
     }
 }

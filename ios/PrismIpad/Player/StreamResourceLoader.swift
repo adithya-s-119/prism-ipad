@@ -190,22 +190,23 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
                     break
                 } catch let error as RangeHTTPClientError {
                     if error == .cancelled { return }
-                    if attempt == 0, state.attemptBytes == 0,
+                    if attempt < 3, state.attemptBytes == 0,
                        !loadingRequest.isCancelled, !loadingRequest.isFinished {
-                        // One quick retry on a fresh connection before asking the player for a new URL.
+                        // Retry on fresh connections with a little backoff: googlevideo can refuse a
+                        // range on one edge/request and serve the same range fine on the next.
                         attempt += 1
-                        log.info("range retry \(cursor, privacy: .public)-\(chunkEnd, privacy: .public) status=\(error.localizedDescription, privacy: .public)")
-                        Thread.sleep(forTimeInterval: 0.2)
+                        log.info("range retry \(attempt, privacy: .public)/3 \(cursor, privacy: .public)-\(chunkEnd, privacy: .public) status=\(error.localizedDescription, privacy: .public)")
+                        Thread.sleep(forTimeInterval: 0.15 * Double(attempt))
                         continue
                     }
                     logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
                     onFailure?(error)
                     return
                 } catch {
-                    if attempt == 0, state.attemptBytes == 0,
+                    if attempt < 3, state.attemptBytes == 0,
                        !loadingRequest.isCancelled, !loadingRequest.isFinished {
                         attempt += 1
-                        Thread.sleep(forTimeInterval: 0.2)
+                        Thread.sleep(forTimeInterval: 0.15 * Double(attempt))
                         continue
                     }
                     logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
