@@ -1,9 +1,93 @@
 import SwiftUI
+import PrismKit
 
 struct HomeView: View {
+    @Environment(AppModel.self) private var model
+    @State private var feed: HomeFeed?
+    @State private var isLoading = false
+    @State private var errorText: String?
+
     var body: some View {
-        Text("Home")
-            .font(.title)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if isLoading && feed == nil {
+                        ProgressView("Loading Home")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
+                    }
+                    if let errorText, feed == nil {
+                        VStack(spacing: 10) {
+                            Text(errorText)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button("Retry") { Task { await load() } }
+                                .glassButtonStyle()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
+                        .padding(.horizontal, 24)
+                    }
+                    if let feed, !feed.sections.isEmpty {
+                        ForEach(feed.sections) { section in
+                            ShelfView(section: section)
+                        }
+                    } else if feed != nil || (errorText == nil && !isLoading) {
+                        signedOutFallback
+                    }
+                }
+                .padding(.vertical, 16)
+            }
             .navigationTitle("Home")
+            .navigationDestination(for: CollectionRoute.self) { route in
+                CollectionView(browseId: route.browseId, fallbackTitle: route.title)
+            }
+            .task { await load() }
+        }
+    }
+
+    @ViewBuilder
+    private var signedOutFallback: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Search YouTube Music")
+                    .font(.title2.weight(.semibold))
+                Text("Sign in from Settings with a cookie to load your feed. Until then, search for anything or pick up from your history.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassSurface(cornerRadius: 22)
+
+            let history = historyTracks
+            if !history.isEmpty {
+                Text("Recently played")
+                    .font(.title3.weight(.semibold))
+                    .padding(.horizontal, 4)
+                ForEach(history) { track in
+                    TrackRow(track: track, tracks: history)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var historyTracks: [Track] {
+        _ = model.libraryRevision
+        return Array(model.library.snapshot.history.prefix(20))
+    }
+
+    private func load() async {
+        isLoading = true
+        errorText = nil
+        do {
+            feed = try await model.client.home()
+        } catch {
+            if feed == nil {
+                errorText = "Couldn't load Home. Check your connection and try again."
+            }
+        }
+        isLoading = false
     }
 }
