@@ -197,12 +197,46 @@ private struct StaticKaraokeLineView: View {
     }
 }
 
+/// A display word: adjacent syllable tokens with no whitespace between them (for example
+/// lrc.red's "Every"+"thing") are kept in one group so they stay contiguous, wrap together and
+/// lift/glow as one word while each syllable still fills on its own timing.
+private struct KaraokeWord: Identifiable {
+    let id: Int
+    let parts: [LyricPart]
+
+    var start: TimeInterval { parts.first?.time ?? 0 }
+    var end: TimeInterval { parts.map(\.endTime).max() ?? start }
+
+    static func group(_ parts: [LyricPart]) -> [KaraokeWord] {
+        var words: [KaraokeWord] = []
+        var current: [LyricPart] = []
+        for part in parts {
+            if let previous = current.last, !previous.text.hasSuffix(" ") {
+                current.append(part)
+            } else {
+                if !current.isEmpty {
+                    words.append(KaraokeWord(id: words.count, parts: current))
+                }
+                current = [part]
+            }
+        }
+        if !current.isEmpty {
+            words.append(KaraokeWord(id: words.count, parts: current))
+        }
+        return words
+    }
+}
+
 private struct KaraokeLineContent: View {
     let line: LyricLine
     let time: TimeInterval
     let isActive: Bool
     let hasPassed: Bool
     let fontSize: CGFloat
+
+    private var words: [KaraokeWord] {
+        KaraokeWord.group(line.parts)
+    }
 
     var body: some View {
         Group {
@@ -214,20 +248,64 @@ private struct KaraokeLineContent: View {
                     .lineSpacing(fontSize * 0.18)
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                FlowLayout(horizontalSpacing: 0, verticalSpacing: fontSize * 0.22) {
-                    ForEach(Array(line.parts.enumerated()), id: \.offset) { _, part in
-                        KaraokePartView(
-                            part: part,
+                FlowLayout(horizontalSpacing: 0, verticalSpacing: fontSize * 0.22, bold: isActive) {
+                    ForEach(words) { word in
+                        KaraokeWordView(
+                            word: word,
                             time: time,
                             isActiveLine: isActive,
                             hasPassed: hasPassed,
                             fontSize: fontSize
                         )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+    }
+}
+
+private struct KaraokeWordView: View {
+    let word: KaraokeWord
+    let time: TimeInterval
+    let isActiveLine: Bool
+    let hasPassed: Bool
+    let fontSize: CGFloat
+
+    private var progress: Double {
+        guard isActiveLine else { return 0 }
+        let duration = max(word.end - word.start, 0.06)
+        let value = (time - word.start) / duration
+        guard value.isFinite else { return 0 }
+        return min(max(value, 0), 1)
+    }
+
+    /// 0 at the start and end of a word, peaking mid-word: drives the Spicy-style lift/glow.
+    private var wave: Double {
+        guard isActiveLine, progress > 0, progress < 1 else { return 0 }
+        return sin(Double.pi * progress)
+    }
+
+    var body: some View {
+        let lift = CGFloat(wave)
+        HStack(spacing: 0) {
+            ForEach(Array(word.parts.enumerated()), id: \.offset) { _, part in
+                KaraokePartView(
+                    part: part,
+                    time: time,
+                    isActiveLine: isActiveLine,
+                    hasPassed: hasPassed,
+                    fontSize: fontSize
+                )
+            }
+        }
+        .scaleEffect(1 + 0.045 * lift, anchor: .center)
+        .offset(y: -fontSize * 0.055 * lift)
+        .shadow(
+            color: Color.primary.opacity(0.32 * wave),
+            radius: fontSize * 0.14 * lift
+        )
     }
 }
 
@@ -250,36 +328,25 @@ private struct KaraokePartView: View {
         return min(max(value, 0), 1)
     }
 
-    /// 0 at the start and end of a word, peaking mid-word: drives the Spicy-style lift/glow.
-    private var wave: Double {
-        guard isActiveLine, progress > 0, progress < 1 else { return 0 }
-        return sin(Double.pi * progress)
-    }
-
     var body: some View {
         let font = Font.system(size: fontSize, weight: isActiveLine ? .bold : .semibold)
-        let lift = CGFloat(wave)
         if isActiveLine {
             Text(displayText)
                 .font(font)
                 .foregroundStyle(activeFill)
-                .scaleEffect(1 + 0.045 * lift, anchor: .center)
-                .offset(y: -fontSize * 0.055 * lift)
-                .shadow(
-                    color: Color.primary.opacity(0.32 * wave),
-                    radius: fontSize * 0.14 * lift
-                )
+                .fixedSize(horizontal: true, vertical: false)
         } else {
             Text(displayText)
                 .font(font)
                 .foregroundStyle(Color.primary.opacity(hasPassed ? 0.22 : 0.34))
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 
     /// Spicy Lyrics-style karaoke fill: a soft 20%-wide edge sweeps across the word from -20%
     /// (fully unsung at word start) to 100% (fully sung at word end), with white on the sung
     /// side and translucent white on the unsung side. Edge positions are in fractions of the
-    /// word's own width.
+    /// token's own width.
     private var activeFill: LinearGradient {
         let edgeWidth = 0.20
         let lit = 1.0
@@ -313,23 +380,27 @@ private struct KaraokePartView: View {
     }
 }
 
-/// Wrapping layout for lyric word tokens, centering each row. Token sizes are cached so the
-/// per-frame fill updates don't re-measure text.
+/// Wrapping layout for lyric words, centering each row. Word sizes are cached so the per-frame
+/// fill updates don't re-measure text; the cache is refreshed when the active line switches
+/// between semibold (inactive) and bold (active).
 struct FlowLayout: Layout {
     var horizontalSpacing: CGFloat = 0
     var verticalSpacing: CGFloat = 4
+    var bold: Bool = false
 
     struct Cache {
         var sizes: [CGSize] = []
+        var bold: Bool = false
     }
 
     func makeCache(subviews: Subviews) -> Cache {
-        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) }, bold: bold)
     }
 
     func updateCache(_ cache: inout Cache, subviews: Subviews) {
-        if cache.sizes.count != subviews.count {
+        if cache.sizes.count != subviews.count || cache.bold != bold {
             cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            cache.bold = bold
         }
     }
 
@@ -351,11 +422,12 @@ struct FlowLayout: Layout {
     }
 
     private func resolvedSizes(subviews: Subviews, cache: inout Cache) -> [CGSize] {
-        if cache.sizes.count == subviews.count {
+        if cache.sizes.count == subviews.count, cache.bold == bold {
             return cache.sizes
         }
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         cache.sizes = sizes
+        cache.bold = bold
         return sizes
     }
 

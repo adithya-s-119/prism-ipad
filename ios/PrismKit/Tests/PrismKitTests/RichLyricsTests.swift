@@ -80,6 +80,30 @@ final class RichLyricsTests: XCTestCase {
         XCTAssertNil(TTMLParser.parseTime("1:2:3:4"))
     }
 
+    func testTTMLKeepsSplitSyllablesContiguous() {
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:lrc="http://lrc.red/lyric-ttml-internal" lrc:timing="Word"><body><div>
+        <p begin="1.0" end="2.5"><span begin="1.0" end="1.4">Every</span><span begin="1.4" end="2.0">thing</span> <span begin="2.0" end="2.5">now</span></p>
+        </div></body></tt>
+        """
+        let lyrics = TTMLParser.parse(xml)
+        XCTAssertEqual(lyrics.synced.count, 1)
+        XCTAssertEqual(lyrics.synced[0].text, "Everything now")
+        XCTAssertEqual(lyrics.synced[0].parts.map(\.text), ["Every", "thing ", "now"])
+    }
+
+    func testTTMLRejectsCorruptClusteredWordTiming() {
+        let lines = (0..<8).map { index in
+            let start = 250.595 + Double(index) * 0.01
+            let end = start + 0.018
+            return "<p begin=\"\(start)\" end=\"\(end)\"><span begin=\"\(start)\" end=\"\(end)\">line\(index)</span></p>"
+        }.joined()
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:lrc="http://lrc.red/lyric-ttml-internal" lrc:timing="Word"><body><div>\(lines)</div></body></tt>
+        """
+        XCTAssertFalse(TTMLParser.parse(xml, source: "lrc.red").isSynced)
+    }
+
     func testTTMLEmptyOrGarbageReturnsEmpty() {
         let empty = TTMLParser.parse("<tt><body></body></tt>")
         XCTAssertFalse(empty.isSynced)

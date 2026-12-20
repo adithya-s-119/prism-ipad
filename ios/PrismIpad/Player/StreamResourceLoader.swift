@@ -190,7 +190,16 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
                     break
                 } catch let error as RangeHTTPClientError {
                     if error == .cancelled { return }
-                    if attempt < 3, state.attemptBytes == 0,
+                    // A capped guest session refuses ranges past ~1 MiB on every retry; let the
+                    // controller refresh the guest identity and re-resolve instead of hammering
+                    // this URL again.
+                    let isRefusal: Bool
+                    if case .http(let status) = error {
+                        isRefusal = status == 403 || status == 410
+                    } else {
+                        isRefusal = false
+                    }
+                    if !isRefusal, attempt < 3, state.attemptBytes == 0,
                        !loadingRequest.isCancelled, !loadingRequest.isFinished {
                         // Retry on fresh connections with a little backoff: googlevideo can refuse a
                         // range on one edge/request and serve the same range fine on the next.

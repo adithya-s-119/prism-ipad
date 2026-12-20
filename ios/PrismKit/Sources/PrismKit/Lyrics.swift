@@ -270,8 +270,36 @@ public enum TTMLParser {
             if lhs.element.time != rhs.element.time { return lhs.element.time < rhs.element.time }
             return lhs.offset < rhs.offset
         }.map { $0.element }.filter { !$0.text.isEmpty }
-        guard !sorted.isEmpty else { return Lyrics() }
+        guard !sorted.isEmpty, hasPlausibleTiming(sorted) else { return Lyrics() }
         return Lyrics(synced: sorted, plain: nil, source: source)
+    }
+
+    /// Rejects obviously corrupt timing data (for example lrc.red files where every line is
+    /// clustered at one timestamp with ~10 ms durations) so the caller can fall back to another
+    /// lyrics provider instead of showing a broken, unsynced list.
+    static func hasPlausibleTiming(_ lines: [LyricLine]) -> Bool {
+        let count = lines.count
+        if count >= 4 {
+            let durations = lines.compactMap { line -> TimeInterval? in
+                guard let end = line.endTime, end > line.time else { return nil }
+                return end - line.time
+            }
+            if durations.count >= max(3, count / 2) {
+                let sortedDurations = durations.sorted()
+                let median = sortedDurations[sortedDurations.count / 2]
+                if median < 0.12 { return false }
+            }
+        }
+        if count >= 6 {
+            let span = (lines.last?.time ?? 0) - (lines.first?.time ?? 0)
+            if span < 1.5 { return false }
+        }
+        let parts = lines.flatMap(\.parts)
+        if parts.count >= 8 {
+            let ultraShort = parts.filter { $0.endTime - $0.time < 0.025 }.count
+            if Double(ultraShort) / Double(parts.count) > 0.4 { return false }
+        }
+        return true
     }
 
     /// Parses TTML timing values: `"12.345"`, `"0:12.345"`, `"1:02.500"`, `"00:01:02.5"`.

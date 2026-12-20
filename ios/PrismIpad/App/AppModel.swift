@@ -43,7 +43,17 @@ final class AppModel {
         let cookies = CookieStore()
         let library = LibraryStore(fileURL: Self.libraryFileURL())
         let cookieBox = cookies.box
-        let client = InnerTubeClient(cookie: { cookieBox.get() })
+        // Anonymous InnerTube calls (visitor bootstrap, player) must not pick up cookies from
+        // URLSession's shared cookie store: a fresh guest identity is what escapes googlevideo's
+        // 1 MiB range cap for capped sessions. Signed-in calls send their Cookie header explicitly.
+        let innerTubeConfig = URLSessionConfiguration.ephemeral
+        innerTubeConfig.httpShouldSetCookies = false
+        innerTubeConfig.httpCookieStorage = nil
+        innerTubeConfig.httpCookieAcceptPolicy = .never
+        innerTubeConfig.urlCache = nil
+        innerTubeConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let innerTubeSession = URLSession(configuration: innerTubeConfig)
+        let client = InnerTubeClient(session: innerTubeSession, cookie: { cookieBox.get() })
         let lyricsClient = LyricsClient()
         let player = PlaybackController(client: client, lyricsClient: lyricsClient)
         let artworkResolver = ArtworkResolver()

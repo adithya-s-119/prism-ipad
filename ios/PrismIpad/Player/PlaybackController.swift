@@ -572,25 +572,48 @@ final class PlaybackController {
 
         let code = Self.httpStatus(from: error) ?? (statusCode.flatMap { $0 > 0 ? $0 : nil }) ?? Self.statusCode(from: error)
         let summary = Self.errorSummary(error)
+        let isForbidden: Bool
+        if code == 403 {
+            isForbidden = true
+        } else if let rangeError = error as? RangeHTTPClientError, rangeError == .http(403) {
+            isForbidden = true
+        } else {
+            isForbidden = false
+        }
         let isTransientRecoverable: Bool
         if let error {
             isTransientRecoverable = (error as? RangeHTTPClientError) != nil
         } else {
             isTransientRecoverable = true
         }
-        let willRetry = isTransientRecoverable
-            ? retryCount < 2
-            : StreamResolver.shouldRetry(statusCode: code, attempts: retryCount)
+        let willRetry: Bool
+        if isTransientRecoverable || isForbidden {
+            willRetry = retryCount < 3
+        } else {
+            willRetry = StreamResolver.shouldRetry(statusCode: code, attempts: retryCount)
+        }
         log.error("failure video=\(track.videoId, privacy: .public) code=\(code ?? -1, privacy: .public) retryCount=\(self.retryCount, privacy: .public) willRetry=\(willRetry ? "yes" : "no", privacy: .public) error=\(summary, privacy: .public)")
         if willRetry {
             retryCount += 1
             let resumeAt = currentTime
+            if isForbidden || error == nil {
+                // googlevideo caps ranges past ~1 MiB for a small share of guest sessions and
+                // keeps doing so for the same visitorData; get a fresh identity and drop any
+                // stream prefetched under the capped identity before re-resolving.
+                log.info("refreshing guest identity video=\(track.videoId, privacy: .public) retry=\(self.retryCount, privacy: .public)")
+                prefetchTask?.cancel()
+                prefetchTask = nil
+                prefetchedStream = nil
+                await client.refreshPlaybackIdentity()
+            }
             do {
                 let info = try await client.player(videoId: track.videoId)
                 let stream = try await resolver.resolve(info, quality: currentQuality())
                 guard currentTrack?.videoId == track.videoId else { return }
                 attachAndPlay(stream: stream, resumeAt: resumeAt)
                 updateNowPlayingInfo()
+                prefetchNextTrackIfNeeded()
+                prefetchRadioIfNeeded()
                 return
             } catch {
                 guard currentTrack?.videoId == track.videoId else { return }

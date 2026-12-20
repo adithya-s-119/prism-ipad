@@ -403,6 +403,15 @@ public actor InnerTubeClient {
         _ = await ensureVisitorData()
     }
 
+    /// Discards the cached guest identity and fetches a fresh `visitorData`.
+    /// googlevideo refuses ranges past roughly the first 1 MiB for a small share of guest
+    /// sessions, and re-resolving a track under the same identity keeps hitting the cap;
+    /// a new identity escapes it.
+    public func refreshPlaybackIdentity() async {
+        visitorData = nil
+        _ = await ensureVisitorData(forceRefresh: true)
+    }
+
     /// Obtains (and caches) the `visitorData` value that the VISIONOS player client needs.
     private func ensureVisitorData(forceRefresh: Bool = false) async -> String? {
         if !forceRefresh, let visitorData, !visitorData.isEmpty {
