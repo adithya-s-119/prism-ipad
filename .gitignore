@@ -9,6 +9,7 @@
 xcuserdata/
 .swiftpm/
 
+/.superpowers/
 # Generated on CI / by XcodeGen
 /ios/PrismIpad/Resources/Info.plist
 /ios/PrismIpad.xcodeproj/
