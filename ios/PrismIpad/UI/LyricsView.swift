@@ -3,6 +3,7 @@ import PrismKit
 
 struct LyricsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.prismAccent) private var accent
     @Binding var showSearch: Bool
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
     @State private var userScrolledRecently = false
@@ -56,7 +57,7 @@ struct LyricsView: View {
                             Text(line.text)
                                 .font(index == activeIndex ? .title3.weight(.bold) : .body)
                                 .foregroundStyle(
-                                    index == activeIndex ? Color.accentColor : Color.primary.opacity(0.7)
+                                    index == activeIndex ? accent : Color.primary.opacity(0.7)
                                 )
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 2)

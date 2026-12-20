@@ -1,30 +1,116 @@
 import Foundation
 
+/// A timed piece of a lyric line: a word, a syllable or a short phrase.
+/// `text` may end with a trailing space when the source separates tokens with whitespace.
+public struct LyricPart: Equatable, Hashable, Sendable {
+    public let time: TimeInterval
+    public let endTime: TimeInterval
+    public let text: String
+
+    public init(time: TimeInterval, endTime: TimeInterval, text: String) {
+        self.time = time
+        self.endTime = endTime
+        self.text = text
+    }
+
+    public var duration: TimeInterval { max(0, endTime - time) }
+}
+
 public struct LyricLine: Equatable, Hashable, Sendable {
     public let time: TimeInterval
     public let text: String
+    public let endTime: TimeInterval?
+    /// Word/syllable timing when the source provides it (empty for line-synced lyrics).
+    public let parts: [LyricPart]
 
-    public init(time: TimeInterval, text: String) {
+    public init(time: TimeInterval, text: String, endTime: TimeInterval? = nil, parts: [LyricPart] = []) {
         self.time = time
         self.text = text
+        self.endTime = endTime
+        self.parts = parts
     }
+
+    public var hasTimedParts: Bool { !parts.isEmpty }
 }
 
 public struct Lyrics: Equatable, Hashable, Sendable {
     public let synced: [LyricLine]
     public let plain: String?
+    /// Provider label shown in the player (e.g. "lrc.red", "LRCLIB").
+    public let source: String?
 
-    public init(synced: [LyricLine] = [], plain: String? = nil) {
+    public init(synced: [LyricLine] = [], plain: String? = nil, source: String? = nil) {
         self.synced = synced
         self.plain = plain
+        self.source = source
     }
 
     public var isSynced: Bool { !synced.isEmpty }
+    public var hasTimedParts: Bool { synced.contains { $0.hasTimedParts } }
 }
+
+// MARK: - Shared text helpers
+
+enum LyricParsingSupport {
+    static func normalizeWhitespace(_ value: String) -> String {
+        value
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    static func collapseWhitespacePreservingEdges(_ value: String) -> String {
+        let collapsed = value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        return collapsed
+    }
+
+    /// Trims and collapses part texts, attaching a single trailing space to tokens separated by
+    /// whitespace in the source so the karaoke renderer can wrap tokens without guessing spacing.
+    static func normalizedParts(_ raw: [(text: String, start: TimeInterval, end: TimeInterval)]) -> [LyricPart] {
+        var result: [LyricPart] = []
+        var pendingLeadingSpace = false
+        for item in raw {
+            let collapsed = collapseWhitespacePreservingEdges(item.text)
+            guard !collapsed.isEmpty else { continue }
+            let hadLeading = collapsed.hasPrefix(" ")
+            let hadTrailing = collapsed.hasSuffix(" ")
+            let cleaned = collapsed.trimmingCharacters(in: .whitespaces)
+            guard !cleaned.isEmpty else {
+                if hadTrailing { pendingLeadingSpace = true }
+                continue
+            }
+            if hadLeading || pendingLeadingSpace {
+                if let lastIndex = result.indices.last {
+                    let previous = result[lastIndex]
+                    if !previous.text.hasSuffix(" ") {
+                        result[lastIndex] = LyricPart(
+                            time: previous.time,
+                            endTime: previous.endTime,
+                            text: previous.text + " "
+                        )
+                    }
+                }
+            }
+            pendingLeadingSpace = false
+            let start = max(0, item.start)
+            let end = max(start, item.end)
+            result.append(LyricPart(time: start, endTime: end, text: cleaned + (hadTrailing ? " " : "")))
+        }
+        if let last = result.popLast() {
+            var trimmed = last.text
+            while trimmed.hasSuffix(" ") { trimmed.removeLast() }
+            result.append(LyricPart(time: last.time, endTime: last.endTime, text: trimmed))
+        }
+        return result
+    }
+}
+
+// MARK: - LRC / enhanced LRC
 
 public enum LRCParser {
     private static let timestampPattern = #"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#
     private static let offsetPattern = #"\[offset:\s*([+-]?\d+)\s*\]"#
+    private static let wordStampPattern = #"<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>"#
 
     public static func parse(_ raw: String) -> Lyrics {
         var offsetSeconds: TimeInterval = 0
@@ -87,7 +173,7 @@ public enum LRCParser {
                 }
                 let parsed = Double(minutes) * 60.0 + Double(seconds) + fraction
                 let time = max(0, parsed + offsetSeconds)
-                indexed.append((counter, LyricLine(time: time, text: textWithoutTimestamps)))
+                indexed.append((counter, makeLine(text: textWithoutTimestamps, time: time, offset: offsetSeconds)))
                 counter += 1
             }
         }
@@ -100,7 +186,393 @@ public enum LRCParser {
         let plain = plainLines.isEmpty ? nil : plainLines.joined(separator: "\n")
         return Lyrics(synced: sorted, plain: plain)
     }
+
+    /// Handles enhanced LRC (`<mm:ss.xx>` word stamps inside a line) as well as plain lines.
+    private static func makeLine(text: String, time: TimeInterval, offset: TimeInterval) -> LyricLine {
+        guard let regex = try? NSRegularExpression(pattern: wordStampPattern) else {
+            return LyricLine(time: time, text: text)
+        }
+        let ns = text as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        let matches = regex.matches(in: text, range: full)
+        guard !matches.isEmpty else {
+            return LyricLine(time: time, text: text)
+        }
+        var stamps: [(range: NSRange, time: TimeInterval)] = []
+        for match in matches {
+            guard match.numberOfRanges >= 3,
+                  let minutes = Int(ns.substring(with: match.range(at: 1))),
+                  let seconds = Int(ns.substring(with: match.range(at: 2))) else { continue }
+            var fraction: TimeInterval = 0
+            if match.numberOfRanges >= 4, match.range(at: 3).location != NSNotFound {
+                let digits = ns.substring(with: match.range(at: 3))
+                if let value = Double(digits) {
+                    fraction = value / pow(10.0, Double(digits.count))
+                }
+            }
+            let stampTime = Double(minutes) * 60.0 + Double(seconds) + fraction + offset
+            stamps.append((match.range, max(0, stampTime)))
+        }
+        guard !stamps.isEmpty else {
+            return LyricLine(time: time, text: text)
+        }
+
+        var segments: [(text: String, start: TimeInterval, end: TimeInterval)] = []
+        let prefixRange = NSRange(location: 0, length: stamps[0].range.location)
+        let prefix = ns.substring(with: prefixRange)
+        if !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            segments.append((prefix, time, stamps[0].time))
+        }
+        for (index, stamp) in stamps.enumerated() {
+            let startIndex = stamp.range.location + stamp.range.length
+            let endIndex = index + 1 < stamps.count ? stamps[index + 1].range.location : ns.length
+            guard startIndex <= endIndex else { continue }
+            let segment = ns.substring(with: NSRange(location: startIndex, length: endIndex - startIndex))
+            guard !segment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let start = stamp.time
+            let end: TimeInterval
+            if index + 1 < stamps.count {
+                end = max(start + 0.05, stamps[index + 1].time)
+            } else {
+                let cleaned = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+                end = start + min(2.5, max(0.35, Double(cleaned.count) * 0.28))
+            }
+            segments.append((segment, start, end))
+        }
+        let parts = LyricParsingSupport.normalizedParts(segments)
+        let stripped = regex.stringByReplacingMatches(in: text, range: full, withTemplate: "")
+        let lineText = LyricParsingSupport.normalizeWhitespace(stripped)
+        guard !parts.isEmpty else {
+            return LyricLine(time: time, text: lineText)
+        }
+        let textFromParts = parts.map(\.text).joined().trimmingCharacters(in: .whitespaces)
+        return LyricLine(
+            time: time,
+            text: textFromParts.isEmpty ? lineText : textFromParts,
+            endTime: nil,
+            parts: parts
+        )
+    }
 }
+
+// MARK: - TTML (Apple / lrc.red / Better Lyrics style)
+
+public enum TTMLParser {
+    public static func parse(_ xml: String, source: String? = nil) -> Lyrics {
+        guard let data = xml.data(using: .utf8) else { return Lyrics() }
+        let delegate = Delegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.shouldProcessNamespaces = false
+        parser.shouldResolveExternalEntities = false
+        _ = parser.parse()
+        let sorted = delegate.finishedLines.enumerated().sorted { lhs, rhs in
+            if lhs.element.time != rhs.element.time { return lhs.element.time < rhs.element.time }
+            return lhs.offset < rhs.offset
+        }.map { $0.element }.filter { !$0.text.isEmpty }
+        guard !sorted.isEmpty else { return Lyrics() }
+        return Lyrics(synced: sorted, plain: nil, source: source)
+    }
+
+    /// Parses TTML timing values: `"12.345"`, `"0:12.345"`, `"1:02.500"`, `"00:01:02.5"`.
+    public static func parseTime(_ raw: String) -> TimeInterval? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.replacingOccurrences(of: ",", with: ".")
+            .split(separator: ":", omittingEmptySubsequences: false)
+            .map(String.init)
+        guard (1...3).contains(parts.count) else { return nil }
+        guard let seconds = Double(parts[parts.count - 1]) else { return nil }
+        if parts.count == 1 { return seconds }
+        guard let minutes = Double(parts[parts.count - 2]) else { return nil }
+        var total = minutes * 60 + seconds
+        if parts.count == 3 {
+            guard let hours = Double(parts[0]) else { return nil }
+            total += hours * 3600
+        }
+        return total
+    }
+
+    private final class Delegate: NSObject, XMLParserDelegate {
+        struct Token {
+            let text: String
+            let start: TimeInterval?
+            let end: TimeInterval?
+        }
+
+        final class SpanState {
+            let start: TimeInterval?
+            let end: TimeInterval?
+            let isBackground: Bool
+            var text = ""
+            var containsTimedChild = false
+
+            init(start: TimeInterval?, end: TimeInterval?, isBackground: Bool) {
+                self.start = start
+                self.end = end
+                self.isBackground = isBackground
+            }
+
+            var isTimed: Bool { start != nil && end != nil }
+        }
+
+        struct LineState {
+            let start: TimeInterval
+            let end: TimeInterval
+            let isBackground: Bool
+            var tokens: [Token] = []
+        }
+
+        private var spanStack: [SpanState] = []
+        private var lineStack: [LineState] = []
+        private var inBody = false
+        private(set) var finishedLines: [LyricLine] = []
+
+        private func localName(_ name: String) -> String {
+            name.split(separator: ":").last.map(String.init)?.lowercased() ?? name.lowercased()
+        }
+
+        private func attribute(_ name: String, in attributes: [String: String]) -> String? {
+            if let direct = attributes[name] { return direct }
+            for (key, value) in attributes where localName(key) == name.lowercased() {
+                return value
+            }
+            return nil
+        }
+
+        private func role(in attributes: [String: String]) -> String {
+            (attribute("role", in: attributes) ?? "").lowercased()
+        }
+
+        private func isBackgroundRole(_ value: String) -> Bool {
+            value.contains("bg") || value.contains("background")
+        }
+
+        private func appendText(_ string: String) {
+            guard !lineStack.isEmpty else { return }
+            if let top = spanStack.last {
+                top.text += string
+            } else {
+                appendPlain(string)
+            }
+        }
+
+        private func appendPlain(_ string: String) {
+            guard !lineStack.isEmpty, !string.isEmpty else { return }
+            guard !spanStack.contains(where: { $0.isBackground }) else { return }
+            let index = lineStack.count - 1
+            guard !lineStack[index].isBackground else { return }
+            if let last = lineStack[index].tokens.last, last.start == nil, last.end == nil {
+                lineStack[index].tokens[lineStack[index].tokens.count - 1] = Token(
+                    text: last.text + string,
+                    start: nil,
+                    end: nil
+                )
+            } else {
+                lineStack[index].tokens.append(Token(text: string, start: nil, end: nil))
+            }
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didStartElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?,
+            attributes attributeDict: [String: String]
+        ) {
+            let name = localName(elementName)
+            switch name {
+            case "body":
+                inBody = true
+            case "p":
+                guard inBody else { return }
+                let start = TTMLParser.parseTime(attribute("begin", in: attributeDict) ?? "") ?? 0
+                let end = TTMLParser.parseTime(attribute("end", in: attributeDict) ?? "") ?? start
+                let bg = isBackgroundRole(role(in: attributeDict))
+                lineStack.append(
+                    LineState(start: max(0, start), end: max(start, end), isBackground: bg)
+                )
+            case "span":
+                guard !lineStack.isEmpty else { return }
+                let start = TTMLParser.parseTime(attribute("begin", in: attributeDict) ?? "")
+                let end = TTMLParser.parseTime(attribute("end", in: attributeDict) ?? "")
+                let bg = isBackgroundRole(role(in: attributeDict))
+                    || spanStack.contains { $0.isBackground }
+                    || lineStack[lineStack.count - 1].isBackground
+                spanStack.append(SpanState(start: start, end: end, isBackground: bg))
+            case "br":
+                guard !lineStack.isEmpty else { return }
+                appendText(" ")
+            default:
+                break
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            guard !lineStack.isEmpty else { return }
+            appendText(string)
+        }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            guard !lineStack.isEmpty else { return }
+            if let text = String(data: CDATABlock, encoding: .utf8) {
+                appendText(text)
+            }
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didEndElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?
+        ) {
+            let name = localName(elementName)
+            switch name {
+            case "span":
+                guard !lineStack.isEmpty, let span = spanStack.popLast() else { return }
+                let index = lineStack.count - 1
+                guard !span.isBackground, !lineStack[index].isBackground else { return }
+                if let parent = spanStack.last {
+                    if span.isTimed, !span.containsTimedChild, let start = span.start, let end = span.end {
+                        lineStack[index].tokens.append(
+                            Token(text: span.text, start: max(0, start), end: max(start, end))
+                        )
+                        parent.containsTimedChild = true
+                    } else if span.containsTimedChild {
+                        parent.containsTimedChild = true
+                    } else {
+                        parent.text += span.text
+                    }
+                } else {
+                    if span.isTimed, !span.containsTimedChild, let start = span.start, let end = span.end {
+                        lineStack[index].tokens.append(
+                            Token(text: span.text, start: max(0, start), end: max(start, end))
+                        )
+                    } else if !span.containsTimedChild {
+                        appendPlain(span.text)
+                    }
+                }
+            case "p":
+                guard let state = lineStack.popLast() else { return }
+                guard !state.isBackground else { return }
+                finalize(state)
+            case "body":
+                inBody = false
+            default:
+                break
+            }
+        }
+
+        private struct NormalizedToken {
+            var text: String
+            var start: TimeInterval?
+            var end: TimeInterval?
+        }
+
+        private func finalize(_ state: LineState) {
+            guard !state.tokens.isEmpty else { return }
+            let hasTimed = state.tokens.contains { $0.start != nil && $0.end != nil }
+            var normalized: [NormalizedToken] = []
+            var pendingSpace = false
+            for token in state.tokens {
+                let collapsed = LyricParsingSupport.collapseWhitespacePreservingEdges(token.text)
+                guard !collapsed.isEmpty else { continue }
+                let hadLeading = collapsed.hasPrefix(" ")
+                let hadTrailing = collapsed.hasSuffix(" ")
+                let cleaned = collapsed.trimmingCharacters(in: .whitespaces)
+                if cleaned.isEmpty {
+                    if hadLeading || hadTrailing { pendingSpace = true }
+                    continue
+                }
+                if hadLeading || pendingSpace {
+                    if let lastIndex = normalized.indices.last, !normalized[lastIndex].text.hasSuffix(" ") {
+                        normalized[lastIndex].text += " "
+                    }
+                }
+                pendingSpace = false
+                normalized.append(
+                    NormalizedToken(
+                        text: cleaned + (hadTrailing ? " " : ""),
+                        start: token.start,
+                        end: token.end
+                    )
+                )
+            }
+            guard !normalized.isEmpty else { return }
+            if let lastIndex = normalized.indices.last {
+                while normalized[lastIndex].text.hasSuffix(" ") {
+                    normalized[lastIndex].text.removeLast()
+                }
+            }
+            let fullText = normalized.map(\.text).joined()
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !fullText.isEmpty else { return }
+
+            var parts: [LyricPart] = []
+            if hasTimed {
+                for index in normalized.indices where normalized[index].start == nil || normalized[index].end == nil {
+                    var previousEnd: TimeInterval?
+                    if index > 0 {
+                        for previous in stride(from: index - 1, through: 0, by: -1) {
+                            if let end = normalized[previous].end {
+                                previousEnd = end
+                                break
+                            }
+                            if let start = normalized[previous].start {
+                                previousEnd = start
+                                break
+                            }
+                        }
+                    }
+                    var nextStart: TimeInterval?
+                    if index + 1 < normalized.count {
+                        for next in (index + 1)..<normalized.count {
+                            if let start = normalized[next].start {
+                                nextStart = start
+                                break
+                            }
+                        }
+                    }
+                    let start: TimeInterval
+                    if let previousEnd {
+                        start = previousEnd
+                    } else if let nextStart {
+                        start = nextStart
+                    } else {
+                        start = state.start
+                    }
+                    var end: TimeInterval
+                    if let nextStart {
+                        end = max(start, nextStart)
+                    } else if let previousEnd {
+                        end = max(previousEnd + 0.2, state.end > state.start ? state.end : previousEnd + 0.3)
+                    } else {
+                        end = state.end > state.start ? state.end : start + 0.5
+                    }
+                    if end < start { end = start }
+                    normalized[index].start = start
+                    normalized[index].end = end
+                }
+                for item in normalized {
+                    guard let start = item.start, let end = item.end, !item.text.isEmpty else { continue }
+                    parts.append(
+                        LyricPart(
+                            time: max(0, start),
+                            endTime: max(max(0, start), end),
+                            text: item.text
+                        )
+                    )
+                }
+            }
+            let endTime = state.end > state.start ? state.end : nil
+            finishedLines.append(
+                LyricLine(time: max(0, state.start), text: fullText, endTime: endTime, parts: parts)
+            )
+        }
+    }
+}
+
+// MARK: - Track cleanup
 
 public enum TrackQuery {
     private static let bracketPattern = #"[\(\[][^\)\]]*[\)\]]"#
@@ -141,6 +613,8 @@ public enum TrackQuery {
     }
 }
 
+// MARK: - Manual lyrics search result
+
 public struct LyricsSearchResult: Identifiable, Hashable, Sendable {
     public let id: Int
     public let trackName: String
@@ -166,23 +640,234 @@ public struct LyricsSearchResult: Identifiable, Hashable, Sendable {
     }
 }
 
+// MARK: - lrc.red catalogue hit
+
+public struct LRCredHit: Equatable, Sendable {
+    public let isrc: String
+    public let title: String
+    public let artist: String
+    public let album: String?
+    public let duration: TimeInterval?
+
+    public init(isrc: String, title: String, artist: String, album: String? = nil, duration: TimeInterval? = nil) {
+        self.isrc = isrc
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+    }
+}
+
+// MARK: - Lyrics client
+
 public final class LyricsClient: Sendable {
     public static let userAgent = "PrismIpad/1.0 (https://github.com/adithya-s-119/prism-ipad)"
+    public static let lrcRedUserAgent = "PrismIpad/1.0 (+https://github.com/adithya-s-119/prism-ipad)"
 
     private let session: URLSession
     private let baseURL: URL
+    private let lrcRedBaseURL: URL
 
-    public init(session: URLSession = .shared, baseURL: URL = URL(string: "https://lrclib.net/api")!) {
+    public init(
+        session: URLSession = .shared,
+        baseURL: URL = URL(string: "https://lrclib.net/api")!,
+        lrcRedBaseURL: URL = URL(string: "https://lrc.red")!
+    ) {
         self.session = session
         self.baseURL = baseURL
+        self.lrcRedBaseURL = lrcRedBaseURL
     }
 
-    /// Finds lyrics for a track: exact `/get` when album and duration are known, then a
-    /// free-text `/search?q=` (handles video-style titles like "Song | Movie | Artist"), then
-    /// a structured track/artist search. Candidates are ranked by duration and title match.
+    /// Finds lyrics for a track. lrc.red (word/syllable or line-timed TTML) and LRCLIB
+    /// (line-synced LRC or plain lyrics) are queried together; timed parts (lrc.red) win,
+    /// otherwise the closest synced match is used, falling back to plain lyrics.
     public func lyrics(for track: Track) async throws -> Lyrics? {
         let title = TrackQuery.cleanTitle(track.title)
+        async let richTask = fetchLRCred(title: title, artist: track.artist, duration: track.durationSeconds)
+        async let standardTask = fetchLRCLIB(track: track, title: title)
+        let rich = await richTask
+        let standard = await standardTask
+        if let rich {
+            if let standard, standard.hasTimedParts, !rich.hasTimedParts {
+                return standard
+            }
+            return rich
+        }
+        return standard
+    }
 
+    // MARK: - lrc.red (free, TTML word/syllable/line timing)
+
+    private func fetchLRCred(title: String, artist: String, duration: Int?) async -> Lyrics? {
+        let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedTitle.isEmpty else { return nil }
+        let cleanedArtist = Self.simplifiedArtist(artist)
+        let query = [cleanedTitle, cleanedArtist]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        var components = URLComponents(
+            url: lrcRedBaseURL.appendingPathComponent("search.json"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "q", value: query)]
+        guard let searchURL = components?.url else { return nil }
+        guard let data = await fetchData(searchURL, accept: "application/json", timeout: 8) else {
+            return nil
+        }
+        let hits = Self.parseLRCredHits(data)
+        let track = Track(
+            videoId: "",
+            title: title,
+            artist: artist,
+            durationSeconds: duration
+        )
+        guard let hit = Self.pickLRCredHit(hits, track: track, cleanedTitle: title) else {
+            return nil
+        }
+        let ttmlURL = lrcRedBaseURL
+            .appendingPathComponent("s")
+            .appendingPathComponent("\(hit.isrc).ttml")
+        guard let ttmlData = await fetchData(
+            ttmlURL,
+            accept: "application/xml, text/plain, */*",
+            timeout: 8
+        ), let xml = String(data: ttmlData, encoding: .utf8) else {
+            return nil
+        }
+        let lyrics = TTMLParser.parse(xml, source: "lrc.red")
+        return lyrics.isSynced ? lyrics : nil
+    }
+
+    static func simplifiedArtist(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in [" - Topic", " - VEVO", "VEVO"] where value.hasSuffix(suffix) {
+            value = String(value.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return value
+    }
+
+    static func parseLRCredHits(_ data: Data) -> [LRCredHit] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let hits = root["hits"] as? [[String: Any]] else {
+            return []
+        }
+        return hits.compactMap { entry in
+            guard let isrc = entry["isrc"] as? String,
+                  !isrc.isEmpty,
+                  isrc.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                  let title = entry["title"] as? String, !title.isEmpty,
+                  let artist = entry["artist"] as? String, !artist.isEmpty else {
+                return nil
+            }
+            let duration: TimeInterval?
+            if let number = entry["duration"] as? Double {
+                duration = number
+            } else if let number = entry["duration"] as? Int {
+                duration = Double(number)
+            } else if let text = entry["duration"] as? String {
+                duration = Double(text)
+            } else {
+                duration = nil
+            }
+            return LRCredHit(
+                isrc: isrc,
+                title: title,
+                artist: artist,
+                album: entry["album"] as? String,
+                duration: duration
+            )
+        }
+    }
+
+    static func fold(_ value: String) -> String {
+        let lower = value.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: .current)
+        var output = ""
+        for scalar in lower.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                output += String(scalar)
+            } else {
+                output.append(" ")
+            }
+        }
+        return output.split(separator: " ").joined(separator: " ")
+    }
+
+    static func foldTitle(_ value: String) -> String {
+        var text = value
+        if let regex = try? NSRegularExpression(pattern: #"\s*[\(\[][^\)\]]*[\)\]]"#) {
+            text = regex.stringByReplacingMatches(
+                in: text,
+                range: NSRange(location: 0, length: (text as NSString).length),
+                withTemplate: ""
+            )
+        }
+        return fold(text)
+    }
+
+    static func pickLRCredHit(
+        _ hits: [LRCredHit],
+        track: Track,
+        cleanedTitle: String? = nil
+    ) -> LRCredHit? {
+        guard !hits.isEmpty else { return nil }
+        let expectedTitle = foldTitle(cleanedTitle ?? TrackQuery.cleanTitle(track.title))
+        guard !expectedTitle.isEmpty else { return nil }
+        let expectedArtist = fold(track.artist)
+        let artistTokens = Set(expectedArtist.split(separator: " ").map(String.init))
+        let expectedDuration = track.durationSeconds.map(Double.init)
+
+        func titleMatch(_ hit: LRCredHit) -> (ok: Bool, exact: Bool) {
+            let candidate = foldTitle(hit.title)
+            guard !candidate.isEmpty else { return (false, false) }
+            if candidate == expectedTitle { return (true, true) }
+            let shorter = min(candidate.count, expectedTitle.count)
+            if shorter >= 4, candidate.contains(expectedTitle) || expectedTitle.contains(candidate) {
+                return (true, false)
+            }
+            return (false, false)
+        }
+
+        func artistMatch(_ hit: LRCredHit) -> Bool {
+            guard !expectedArtist.isEmpty else { return true }
+            let candidate = fold(hit.artist)
+            guard !candidate.isEmpty else { return false }
+            if candidate == expectedArtist || candidate.contains(expectedArtist) || expectedArtist.contains(candidate) {
+                return true
+            }
+            let tokens = Set(candidate.split(separator: " ").map(String.init))
+            return !tokens.isDisjoint(with: artistTokens)
+        }
+
+        func durationDiff(_ hit: LRCredHit) -> Double? {
+            guard let expectedDuration, let hitDuration = hit.duration else { return nil }
+            return abs(expectedDuration - hitDuration)
+        }
+
+        var strict: [(hit: LRCredHit, diff: Double, exact: Bool)] = []
+        var relaxed: [(hit: LRCredHit, diff: Double)] = []
+        for hit in hits {
+            let titleResult = titleMatch(hit)
+            guard titleResult.ok else { continue }
+            if let diff = durationDiff(hit), diff > 20 { continue }
+            let diff = durationDiff(hit) ?? 0
+            if artistMatch(hit) {
+                strict.append((hit, diff, titleResult.exact))
+            } else if titleResult.exact, diff <= 8 {
+                relaxed.append((hit, diff))
+            }
+        }
+        if let best = strict.min(by: { lhs, rhs in
+            if lhs.exact != rhs.exact { return lhs.exact && !rhs.exact }
+            return lhs.diff < rhs.diff
+        }) {
+            return best.hit
+        }
+        return relaxed.min { $0.diff < $1.diff }?.hit
+    }
+
+    // MARK: - LRCLIB fallback
+
+    private func fetchLRCLIB(track: Track, title: String) async -> Lyrics? {
         if let album = track.album, !album.isEmpty, let duration = track.durationSeconds {
             let getItems = [
                 URLQueryItem(name: "track_name", value: title),
@@ -192,7 +877,7 @@ public final class LyricsClient: Sendable {
             ]
             if let data = try? await fetch(makeURL(path: "get", queryItems: getItems)),
                let lyrics = Self.parseGetResponse(data) {
-                return lyrics
+                return Self.tagged(lyrics, source: "LRCLIB")
             }
         }
 
@@ -200,15 +885,19 @@ public final class LyricsClient: Sendable {
            let data = try? await fetch(queryURL) {
             let candidates = Self.parseSearchResults(data)
             if let best = Self.pickBest(from: candidates, track: track, cleanedTitle: title) {
-                return best.synced
+                return Self.tagged(best.synced, source: "LRCLIB")
             }
         }
 
         let structured = (try? await search(query: title, artist: track.artist)) ?? []
         if let best = Self.pickBest(from: structured, track: track, cleanedTitle: title) {
-            return best.synced
+            return Self.tagged(best.synced, source: "LRCLIB")
         }
         return nil
+    }
+
+    private static func tagged(_ lyrics: Lyrics, source: String) -> Lyrics {
+        Lyrics(synced: lyrics.synced, plain: lyrics.plain, source: lyrics.source ?? source)
     }
 
     public func search(query: String, artist: String?) async throws -> [LyricsSearchResult] {
@@ -349,6 +1038,23 @@ public final class LyricsClient: Sendable {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         components?.queryItems = queryItems
         return components?.url
+    }
+
+    private func fetchData(_ url: URL, accept: String, timeout: TimeInterval) async -> Data? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = timeout
+        request.httpMethod = "GET"
+        request.setValue(Self.lrcRedUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return nil
+            }
+            return data
+        } catch {
+            return nil
+        }
     }
 
     /// Returns nil for 404 (no lyrics), throws for other non-2xx responses.

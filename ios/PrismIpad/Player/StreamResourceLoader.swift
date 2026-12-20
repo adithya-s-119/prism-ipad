@@ -9,16 +9,22 @@ import UniformTypeIdentifiers
 /// googlevideo answers HTTP 403 to AVPlayer's own HTTP stack and to URLSession requests
 /// that auto-upgrade to HTTP/3/QUIC, while explicit finite `Range: bytes=a-b` requests
 /// over HTTP/1.1 get `206 Partial Content`. Large requests are fetched in <= 1 MiB
-/// chunks so they stay within googlevideo's per-request range limits.
+/// chunks so they stay within googlevideo's per-request range limits, and the body of
+/// each range is forwarded to AVPlayer as it arrives so playback can start on the first
+/// bytes instead of waiting for the whole range.
 final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     static let scheme = "prismstream"
     static let maxChunkBytes: Int64 = 1_048_576
 
     private let realURL: URL
+    private let knownContentType: String?
+    private let knownContentLength: Int64?
     private let log = Logger(subsystem: "com.prism.music.ios", category: "stream")
 
-    init(realURL: URL) {
+    init(realURL: URL, mimeType: String? = nil, contentLength: Int64? = nil) {
         self.realURL = realURL
+        self.knownContentType = Self.contentTypeUTI(for: mimeType)
+        self.knownContentLength = contentLength.flatMap { $0 > 0 ? $0 : nil }
         super.init()
     }
 
@@ -38,9 +44,10 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
     ) -> Bool {
         let dataRequest = loadingRequest.dataRequest
         let infoRequest = loadingRequest.contentInformationRequest
+        let infoFilled = infoRequest.map { fillKnownContentInformation($0) } ?? false
 
         let start: Int64
-        let end: Int64
+        var end: Int64
         if let dataRequest {
             let requestedOffset = dataRequest.requestedOffset
             let offset = dataRequest.currentOffset > 0 ? dataRequest.currentOffset : requestedOffset
@@ -51,8 +58,23 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
             } else {
                 end = start + Self.maxChunkBytes - 1
             }
+            if let total = knownContentLength {
+                if start >= total {
+                    loadingRequest.finishLoading()
+                    return true
+                }
+                end = min(end, total - 1)
+            }
+            if end < start {
+                loadingRequest.finishLoading()
+                return true
+            }
         } else if infoRequest != nil {
-            // Content-information-only request: a 2-byte probe yields Content-Range with total size.
+            if infoFilled {
+                loadingRequest.finishLoading()
+                return true
+            }
+            // Unknown metadata: a 2-byte probe yields Content-Range with the total size.
             start = 0
             end = 1
         } else {
@@ -68,44 +90,29 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
 
         let url = realURL
         let isInfoOnly = dataRequest == nil
-        log.info("range \(start, privacy: .public)-\(end, privacy: .public) infoOnly=\(isInfoOnly ? "yes" : "no", privacy: .public) host=\(url.host ?? "-", privacy: .public)")
+        log.info("range \(start, privacy: .public)-\(end, privacy: .public) infoOnly=\(isInfoOnly ? "yes" : "no", privacy: .public) known=\(self.knownContentLength != nil ? "yes" : "no", privacy: .public) host=\(url.host ?? "-", privacy: .public)")
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var cursor = start
-            var firstChunk = true
-            var chunks = 0
-            while cursor <= end {
-                if loadingRequest.isCancelled || loadingRequest.isFinished {
-                    return
-                }
-                let chunkEnd = min(cursor + Self.maxChunkBytes - 1, end)
-                do {
-                    let response = try RangeHTTPClient.fetch(url: url, rangeStart: cursor, rangeEnd: chunkEnd)
-                    chunks += 1
-                    if firstChunk {
-                        if let infoRequest {
-                            Self.fillContentInformation(infoRequest, response: response)
-                        }
-                        firstChunk = false
-                        self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) first chunk HTTP \(response.statusCode, privacy: .public) type=\(response.headers["content-type"] ?? "-", privacy: .public) bytes=\(response.body.count, privacy: .public)")
-                    }
-                    if let dataRequest, !response.body.isEmpty {
-                        dataRequest.respond(with: response.body)
-                    }
-                    cursor = chunkEnd + 1
-                } catch {
-                    let summary = PlaybackController.errorSummary(error)
-                    self?.log.error("range fetch failed \(cursor, privacy: .public)-\(chunkEnd, privacy: .public) host=\(url.host ?? "-", privacy: .public): \(summary, privacy: .public)")
-                    if !loadingRequest.isCancelled, !loadingRequest.isFinished {
-                        loadingRequest.finishLoading(with: error)
-                    }
-                    return
-                }
+            guard let self else { return }
+            if let dataRequest {
+                self.streamDataRequest(
+                    loadingRequest: loadingRequest,
+                    dataRequest: dataRequest,
+                    infoRequest: infoRequest,
+                    infoFilled: infoFilled,
+                    url: url,
+                    start: start,
+                    end: end
+                )
+            } else if let infoRequest {
+                self.probeContentInformation(
+                    loadingRequest: loadingRequest,
+                    infoRequest: infoRequest,
+                    url: url,
+                    start: start,
+                    end: end
+                )
             }
-            if !loadingRequest.isCancelled, !loadingRequest.isFinished {
-                loadingRequest.finishLoading()
-            }
-            self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) complete chunks=\(chunks, privacy: .public)")
         }
         return true
     }
@@ -114,7 +121,127 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         log.info("loading request cancelled")
     }
 
+    // MARK: - Streaming
+
+    private final class LoadState: @unchecked Sendable {
+        var infoFilled: Bool
+        var loggedFirstResponse = false
+        var loggedFirstBytes = false
+        var totalBytes = 0
+
+        init(infoFilled: Bool) {
+            self.infoFilled = infoFilled
+        }
+    }
+
+    private func streamDataRequest(
+        loadingRequest: AVAssetResourceLoadingRequest,
+        dataRequest: AVAssetResourceLoadingDataRequest,
+        infoRequest: AVAssetResourceLoadingContentInformationRequest?,
+        infoFilled: Bool,
+        url: URL,
+        start: Int64,
+        end: Int64
+    ) {
+        let state = LoadState(infoFilled: infoFilled)
+        var cursor = start
+        var chunks = 0
+        while cursor <= end {
+            if loadingRequest.isCancelled || loadingRequest.isFinished { return }
+            let chunkEnd = min(cursor + Self.maxChunkBytes - 1, end)
+            do {
+                try RangeHTTPClient.stream(
+                    url: url,
+                    rangeStart: cursor,
+                    rangeEnd: chunkEnd,
+                    shouldContinue: { !loadingRequest.isCancelled && !loadingRequest.isFinished },
+                    onResponse: { [weak self] response in
+                        guard !state.loggedFirstResponse else { return }
+                        state.loggedFirstResponse = true
+                        if !state.infoFilled, let infoRequest {
+                            Self.fillContentInformation(infoRequest, response: response)
+                            state.infoFilled = true
+                        }
+                        self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) HTTP \(response.statusCode, privacy: .public) type=\(response.headers["content-type"] ?? "-", privacy: .public) streaming")
+                    },
+                    onBody: { [weak self] data in
+                        if !state.loggedFirstBytes {
+                            state.loggedFirstBytes = true
+                            self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) first bytes=\(data.count, privacy: .public)")
+                        }
+                        state.totalBytes += data.count
+                        dataRequest.respond(with: data)
+                    }
+                )
+                chunks += 1
+                cursor = chunkEnd + 1
+            } catch let error as RangeHTTPClientError {
+                if error == .cancelled { return }
+                logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
+                return
+            } catch {
+                logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
+                return
+            }
+        }
+        if !loadingRequest.isCancelled, !loadingRequest.isFinished {
+            loadingRequest.finishLoading()
+        }
+        log.info("range \(start, privacy: .public)-\(end, privacy: .public) complete chunks=\(chunks, privacy: .public) bytes=\(state.totalBytes, privacy: .public)")
+    }
+
+    private func probeContentInformation(
+        loadingRequest: AVAssetResourceLoadingRequest,
+        infoRequest: AVAssetResourceLoadingContentInformationRequest,
+        url: URL,
+        start: Int64,
+        end: Int64
+    ) {
+        do {
+            let response = try RangeHTTPClient.fetch(url: url, rangeStart: start, rangeEnd: end)
+            Self.fillContentInformation(infoRequest, response: response)
+            log.info("range \(start, privacy: .public)-\(end, privacy: .public) infoOnly probe HTTP \(response.statusCode, privacy: .public) type=\(response.headers["content-type"] ?? "-", privacy: .public)")
+            if !loadingRequest.isCancelled, !loadingRequest.isFinished {
+                loadingRequest.finishLoading()
+            }
+        } catch {
+            logFetchFailure(error, cursor: start, chunkEnd: end, url: url, loadingRequest: loadingRequest)
+        }
+    }
+
+    private func logFetchFailure(
+        _ error: Error,
+        cursor: Int64,
+        chunkEnd: Int64,
+        url: URL,
+        loadingRequest: AVAssetResourceLoadingRequest
+    ) {
+        let summary = PlaybackController.errorSummary(error)
+        log.error("range fetch failed \(cursor, privacy: .public)-\(chunkEnd, privacy: .public) host=\(url.host ?? "-", privacy: .public): \(summary, privacy: .public)")
+        if !loadingRequest.isCancelled, !loadingRequest.isFinished {
+            loadingRequest.finishLoading(with: error)
+        }
+    }
+
     // MARK: - Helpers
+
+    private func fillKnownContentInformation(_ info: AVAssetResourceLoadingContentInformationRequest) -> Bool {
+        guard let knownContentType, let knownContentLength else { return false }
+        info.contentType = knownContentType
+        info.contentLength = knownContentLength
+        info.isByteRangeAccessSupported = true
+        return true
+    }
+
+    private static func contentTypeUTI(for mimeType: String?) -> String? {
+        guard let mimeType else { return nil }
+        let base = mimeType
+            .components(separatedBy: ";")
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !base.isEmpty else { return nil }
+        return UTType(mimeType: base)?.identifier ?? base
+    }
 
     private static func fillContentInformation(
         _ info: AVAssetResourceLoadingContentInformationRequest,

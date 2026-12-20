@@ -3,10 +3,15 @@ import PrismKit
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
-    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
+    @AppStorage("glassStyle") private var glassStyle = GlassStyle.off.rawValue
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
+    @AppStorage("syncThemeWithArtwork") private var syncThemeWithArtwork = true
+    @AppStorage("themeLightPreset") private var themeLightPreset = "PRISM"
+    @AppStorage("backdropStyle") private var backdropStyle = BackdropStyle.artwork.rawValue
+    @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("showHomeHistory") private var showHomeHistory = true
     @AppStorage("autoplayEnabled") private var autoplayEnabled = true
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
@@ -209,7 +214,6 @@ struct SettingsView: View {
 
     private var appearanceCard: some View {
         card("Appearance") {
-            Toggle("Liquid Glass", isOn: $liquidGlassEnabled)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Theme")
                     .font(.subheadline)
@@ -221,20 +225,91 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Accent color")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Glass")
                     .font(.subheadline)
+                Picker("Glass", selection: $glassStyle) {
+                    ForEach(GlassStyle.allCases) { style in
+                        Text(style.label).tag(style.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Toggle("Sync theme with album art", isOn: $syncThemeWithArtwork)
+            Text(syncThemeWithArtwork
+                ? "Accent, controls and background follow the current song's cover colors."
+                : "Using the selected color light / accent instead of the cover.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Color light")
+                    .font(.subheadline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(SpectrumPreset.allCases) { preset in
+                            Button {
+                                themeLightPreset = preset.rawValue
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Capsule()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: preset.colors.map(\.color),
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            )
+                                        )
+                                        .frame(width: 54, height: 22)
+                                        .overlay(
+                                            Capsule().strokeBorder(
+                                                Color.primary.opacity(themeLightPreset == preset.rawValue ? 0.9 : 0.12),
+                                                lineWidth: themeLightPreset == preset.rawValue ? 2 : 1
+                                            )
+                                        )
+                                    Text(preset.title)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(syncThemeWithArtwork ? 0.55 : 1)
+                            .accessibilityLabel(preset.title)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("Accent color")
+                        .font(.subheadline)
+                    if syncThemeWithArtwork {
+                        Text("· overridden by cover")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 HStack(spacing: 14) {
                     ForEach(AccentPalette.options) { option in
                         Button {
                             accentColorName = option.name
+                            if SpectrumPreset(rawValue: themeLightPreset) != nil || themeLightPreset.isEmpty {
+                                themeLightPreset = "CUSTOM"
+                            }
                         } label: {
                             Circle()
                                 .fill(option.color)
                                 .frame(width: 28, height: 28)
                                 .overlay(
                                     Circle()
-                                        .strokeBorder(Color.primary.opacity(accentColorName == option.name ? 0.9 : 0), lineWidth: 2)
+                                        .strokeBorder(
+                                            Color.primary.opacity(
+                                                themeLightPreset == "CUSTOM" && accentColorName == option.name ? 0.9 : 0
+                                            ),
+                                            lineWidth: 2
+                                        )
                                         .padding(-4)
                                 )
                         }
@@ -242,11 +317,67 @@ struct SettingsView: View {
                         .accessibilityLabel(option.name)
                     }
                 }
+                Text("Pick a light preset for Prism's spectrum colors, or an accent circle for a custom single accent.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
-            Text("Liquid Glass uses iPadOS 26 glass materials for the mini player, controls and panels. Theme changes the app's colors; Accent color tints controls and highlights.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Background")
+                    .font(.subheadline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(BackdropStyle.allCases) { style in
+                            Button {
+                                backdropStyle = style.rawValue
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: previewColors(for: style),
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .frame(width: 40, height: 40)
+                                        .overlay(
+                                            Circle().strokeBorder(
+                                                Color.primary.opacity(backdropStyle == style.rawValue ? 0.9 : 0.12),
+                                                lineWidth: backdropStyle == style.rawValue ? 2 : 1
+                                            )
+                                        )
+                                    Text(style.title)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 58)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(style.title)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            Toggle("Reduce motion", isOn: $reduceMotion)
+            Text("Theme: System, Light, Dark or Black (pure black). Glass: Off (solid cards), Frosted Glass or Liquid Glass (Regular / Clear) on iPadOS 26. Sync theme with album art colors the app (accent, controls, player, background) from the current cover; otherwise Color light / Accent color are used. Background: Album Art ambient blur, Classic, or Prism's drifting color fields and blends.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func previewColors(for style: BackdropStyle) -> [Color] {
+        let dark = ThemeResolver.isDark(themeMode: themeMode, system: colorScheme)
+        let colors = style.colors(dark: dark)
+        if colors.isEmpty {
+            return [
+                RGBColor(hex: 0x7C5CFF).color,
+                RGBColor(hex: 0xE86FA6).color,
+                dark ? RGBColor(hex: 0x15131E).color : RGBColor(hex: 0xF3EEF9).color
+            ]
+        }
+        return colors.map(\.color)
     }
 
     private var playbackCard: some View {
@@ -304,7 +435,7 @@ struct SettingsView: View {
                 Button("Reset offset") { lyricsOffsetMs = 0 }
                     .font(.caption.weight(.semibold))
             }
-            Text("Fetches time-synced lyrics from LRCLIB for the current track. Use “Search lyrics” in the player to pick a different match.")
+            Text("Fetches word/syllable-timed lyrics from lrc.red (with line-synced and plain lyrics from LRCLIB as fallback). Use “Lyrics Sync” in the player's ⋯ menu or the offset above to fine-tune timing, or “Search Lyrics” to pick a different match.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

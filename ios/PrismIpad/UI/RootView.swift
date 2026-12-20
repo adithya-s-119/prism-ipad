@@ -1,4 +1,5 @@
 import SwiftUI
+import PrismKit
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case home
@@ -33,58 +34,219 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// Full-screen theme background: Ambient (blurred album art + cover colors), Classic,
+/// or one of Prism's ready-made drifting color-field / blend designs. Falls back to the
+/// selected spectrum preset's colors when nothing is playing.
 struct PrismBackground: View {
-    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
+    @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("backdropStyle") private var backdropStyle = BackdropStyle.artwork.rawValue
+    @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
+    @AppStorage("syncThemeWithArtwork") private var syncThemeWithArtwork = true
+    @AppStorage("themeLightPreset") private var themeLightPreset = "PRISM"
+    @AppStorage("accentColorName") private var accentColorName = "Purple"
+    @AppStorage("reduceMotion") private var reduceMotion = false
 
     var body: some View {
-        Group {
-            if liquidGlassEnabled {
+        let style = BackdropStyle(rawValue: backdropStyle) ?? .artwork
+        let dark = ThemeResolver.isDark(themeMode: themeMode, system: colorScheme)
+        let pureBlack = ThemeResolver.isPureBlack(themeMode: themeMode)
+        let palette = model.artworkPalette
+        let resolution = ThemeResolver.resolve(
+            syncArtwork: syncThemeWithArtwork,
+            palette: palette,
+            presetKey: themeLightPreset,
+            accentName: accentColorName,
+            dark: dark
+        )
+        GeometryReader { proxy in
+            ZStack {
+                switch style.kind {
+                case .artwork:
+                    artworkBackdrop(
+                        stops: resolution.stops,
+                        palette: palette,
+                        dark: dark,
+                        pureBlack: pureBlack,
+                        size: proxy.size
+                    )
+                case .classic:
+                    if pureBlack {
+                        Color.black
+                    } else {
+                        LinearGradient(
+                            colors: style.colors(dark: dark).map(\.color),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                case .blend:
+                    LinearGradient(
+                        colors: style.colors(dark: dark).map(\.color),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                case .fields:
+                    let colors = style.colors(dark: dark)
+                    FieldBackdropView(
+                        base: colors.first ?? RGBColor(hex: 0x0E0E12),
+                        fields: Array(colors.dropFirst()),
+                        animate: !reduceMotion,
+                        dark: dark
+                    )
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func artworkBackdrop(
+        stops: [RGBColor],
+        palette: ArtworkPalette?,
+        dark: Bool,
+        pureBlack: Bool,
+        size: CGSize
+    ) -> some View {
+        if pureBlack {
+            Color.black
+        } else {
+            ZStack {
                 LinearGradient(
-                    colors: colorScheme == .dark
-                        ? [
-                            Color(red: 0.20, green: 0.09, blue: 0.40),
-                            Color(red: 0.08, green: 0.04, blue: 0.18),
-                            Color.black
-                        ]
-                        : [
-                            Color(red: 0.86, green: 0.80, blue: 0.98),
-                            Color(red: 0.95, green: 0.90, blue: 0.99),
-                            Color(red: 0.99, green: 0.95, blue: 0.97)
-                        ],
+                    colors: backdropGradient(stops: stops, palette: palette, dark: dark),
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-            } else if colorScheme == .dark {
+                if let url = model.resolvedArtworkURL ?? model.player.currentTrack?.thumbnailURL {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: size.width, height: size.height)
+                                .clipped()
+                                .blur(radius: 70)
+                                .opacity(dark ? 0.46 : 0.28)
+                                .scaleEffect(1.16)
+                        }
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                }
                 LinearGradient(
-                    colors: [
-                        Color(red: 0.10, green: 0.10, blue: 0.13),
-                        Color(red: 0.05, green: 0.05, blue: 0.07)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            } else {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.96, green: 0.96, blue: 0.98),
-                        Color(red: 0.90, green: 0.91, blue: 0.95)
-                    ],
+                    colors: dark
+                        ? [Color.black.opacity(0.22), Color.black.opacity(0.58)]
+                        : [Color.white.opacity(0.28), Color.white.opacity(0.64)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             }
         }
-        .ignoresSafeArea()
+    }
+
+    private func backdropGradient(stops: [RGBColor], palette: ArtworkPalette?, dark: Bool) -> [Color] {
+        let base = dark ? RGBColor(hex: 0x0B0B10) : RGBColor(hex: 0xF7F6FA)
+        let fieldColors = stops.isEmpty
+            ? [RGBColor(hex: 0x7C5CFF), RGBColor(hex: 0x36B8FF)]
+            : stops
+        var colors: [Color] = []
+        if let average = palette?.average {
+            let tint = dark
+                ? average.mixed(with: base, amount: 0.72)
+                : average.mixed(with: RGBColor(hex: 0xFFFFFF), amount: 0.76)
+            colors.append(tint.color)
+        } else {
+            colors.append(base.mixed(with: fieldColors[0], amount: dark ? 0.22 : 0.12).color)
+        }
+        for (index, field) in fieldColors.prefix(3).enumerated() {
+            let blend: RGBColor
+            if dark {
+                blend = field.mixed(with: base, amount: 0.35 + Double(index) * 0.08)
+            } else {
+                blend = field.mixed(with: RGBColor(hex: 0xFFFFFF), amount: 0.58 + Double(index) * 0.06)
+            }
+            colors.append(blend.color)
+        }
+        colors.append(dark ? Color(red: 0.035, green: 0.035, blue: 0.05) : Color(red: 0.96, green: 0.95, blue: 0.98))
+        return colors
+    }
+}
+
+/// Slow-drifting color fields used by Prism's Spectrum / Aurora / Sunset / ... backdrops.
+struct FieldBackdropView: View {
+    let base: RGBColor
+    let fields: [RGBColor]
+    let animate: Bool
+    let dark: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                base.color
+                if animate {
+                    TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { context in
+                        let t = context.date.timeIntervalSinceReferenceDate
+                        fieldsView(size: size, time: t)
+                    }
+                } else {
+                    fieldsView(size: size, time: 0)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        .clipped()
+    }
+
+    private func fieldsView(size: CGSize, time: TimeInterval) -> some View {
+        let minDim = max(min(size.width, size.height), 1)
+        return Canvas { context, canvasSize in
+            for (index, field) in fields.enumerated() {
+                let phase = Double(index) * 2.1
+                let speed = 0.045 + Double(index) * 0.015
+                let cx = canvasSize.width * CGFloat(0.5 + 0.30 * sin(time * speed + phase))
+                let cy = canvasSize.height * CGFloat(0.5 + 0.28 * cos(time * speed * 1.25 + phase * 0.7))
+                let radius = minDim * CGFloat(0.62 + 0.10 * sin(time * 0.07 + phase))
+                let opacity = dark ? 0.62 : 0.5
+                context.fill(
+                    Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [
+                            field.color.opacity(opacity),
+                            field.color.opacity(opacity * 0.42),
+                            field.color.opacity(0)
+                        ]),
+                        center: CGPoint(x: cx, y: cy),
+                        startRadius: 0,
+                        endRadius: radius
+                    )
+                )
+            }
+        }
     }
 }
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var systemColorScheme
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
+    @AppStorage("syncThemeWithArtwork") private var syncThemeWithArtwork = true
+    @AppStorage("themeLightPreset") private var themeLightPreset = "PRISM"
     @AppStorage("accentColorName") private var accentColorName = "Purple"
     @State private var selection: SidebarSection? = .home
     @State private var showNowPlaying = false
+
+    private var themeAccent: Color {
+        let dark = ThemeResolver.isDark(themeMode: themeMode, system: systemColorScheme)
+        return ThemeResolver.resolve(
+            syncArtwork: syncThemeWithArtwork,
+            palette: model.artworkPalette,
+            presetKey: themeLightPreset,
+            accentName: accentColorName,
+            dark: dark
+        ).accent.color
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -114,8 +276,12 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
-        .tint(AccentPalette.color(named: accentColorName))
+        .tint(themeAccent)
+        .environment(\.prismAccent, themeAccent)
         .preferredColorScheme(ThemeMode(rawValue: themeMode)?.colorScheme)
+        .onChange(of: model.player.currentTrack) { _, track in
+            model.loadArtworkAndPalette(for: track)
+        }
     }
 
     @ViewBuilder

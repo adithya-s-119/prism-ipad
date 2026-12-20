@@ -7,7 +7,7 @@ struct MiniPlayerBar: View {
     var body: some View {
         if let track = model.player.currentTrack {
             HStack(spacing: 12) {
-                ArtworkView(url: track.thumbnailURL, size: 44, cornerRadius: 10)
+                ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 44, cornerRadius: 10)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
                         .font(.subheadline.weight(.semibold))

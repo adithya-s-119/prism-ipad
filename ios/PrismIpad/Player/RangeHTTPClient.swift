@@ -9,6 +9,7 @@ enum RangeHTTPClientError: LocalizedError, Equatable {
     case sendFailed
     case invalidResponse
     case http(Int)
+    case cancelled
 
     var errorDescription: String? {
         switch self {
@@ -18,6 +19,7 @@ enum RangeHTTPClientError: LocalizedError, Equatable {
         case .sendFailed: return "Could not send the stream request"
         case .invalidResponse: return "The stream server returned an invalid response"
         case .http(let status): return "The stream server returned HTTP \(status)"
+        case .cancelled: return "The stream request was cancelled"
         }
     }
 }
@@ -160,6 +162,211 @@ enum RangeHTTPClient {
             throw RangeHTTPClientError.http(parsed.statusCode)
         }
         return parsed
+    }
+
+    /// Streams a byte-range response over HTTP/1.1 TCP+TLS: `onResponse` is called once the
+    /// status line and headers are parsed, then `onBody` is called for every received data
+    /// chunk as it arrives (instead of waiting for the whole range). Returning false from
+    /// `shouldContinue` cancels the transfer (`.cancelled`).
+    static func stream(
+        url: URL,
+        rangeStart: Int64,
+        rangeEnd: Int64,
+        timeout: TimeInterval = 25,
+        shouldContinue: @escaping @Sendable () -> Bool,
+        onResponse: @escaping @Sendable (ParsedResponse) -> Void,
+        onBody: @escaping @Sendable (Data) -> Void
+    ) throws {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = components.host, !host.isEmpty else {
+            throw RangeHTTPClientError.badURL
+        }
+        if !shouldContinue() {
+            throw RangeHTTPClientError.cancelled
+        }
+        let portNumber = UInt16(components.port ?? 443)
+        let endpointPort: NWEndpoint.Port = NWEndpoint.Port(rawValue: portNumber) ?? 443
+
+        let tlsOptions = NWProtocolTLS.Options()
+        sec_protocol_options_set_tls_server_name(tlsOptions.securityProtocolOptions, host)
+        sec_protocol_options_add_tls_application_protocol(tlsOptions.securityProtocolOptions, "http/1.1")
+        let parameters = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
+        parameters.serviceClass = .responsiveData
+
+        let queue = DispatchQueue(label: "com.prism.music.ios.range-http-stream")
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: parameters)
+
+        let state = ConnectState()
+        let readySemaphore = DispatchSemaphore(value: 0)
+        connection.stateUpdateHandler = { newState in
+            switch newState {
+            case .ready:
+                if state.markReady() { readySemaphore.signal() }
+            case .failed(let error):
+                if state.markFailed(error.localizedDescription) { readySemaphore.signal() }
+            case .cancelled:
+                if state.markFailed("Connection cancelled") { readySemaphore.signal() }
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+
+        guard readySemaphore.wait(timeout: .now() + timeout) == .success else {
+            connection.cancel()
+            throw RangeHTTPClientError.timedOut
+        }
+        let snapshot = state.snapshot()
+        guard snapshot.ready else {
+            connection.cancel()
+            throw RangeHTTPClientError.connectFailed(snapshot.failure ?? "connection failed")
+        }
+
+        let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
+        let query = components.percentEncodedQuery.map { "?" + $0 } ?? ""
+        let requestText =
+            "GET \(path)\(query) HTTP/1.1\r\n" +
+            "Host: \(host)\r\n" +
+            "Range: bytes=\(rangeStart)-\(rangeEnd)\r\n" +
+            "User-Agent: \(userAgent)\r\n" +
+            "Accept: */*\r\n" +
+            "Accept-Encoding: identity\r\n" +
+            "Connection: close\r\n\r\n"
+
+        let sendSemaphore = DispatchSemaphore(value: 0)
+        let sendResult = SendResult()
+        connection.send(content: Data(requestText.utf8), completion: .contentProcessed { error in
+            sendResult.ok = (error == nil)
+            sendSemaphore.signal()
+        })
+        guard sendSemaphore.wait(timeout: .now() + timeout) == .success else {
+            connection.cancel()
+            throw RangeHTTPClientError.timedOut
+        }
+        guard sendResult.ok else {
+            connection.cancel()
+            throw RangeHTTPClientError.sendFailed
+        }
+
+        let doneSemaphore = DispatchSemaphore(value: 0)
+        let separator = Data("\r\n\r\n".utf8)
+        var buffer = Data()
+        var headerParsed = false
+        var expectedBodyLength: Int?
+        var forwarded = 0
+        var done = false
+        var finalError: RangeHTTPClientError?
+
+        func finish(_ error: RangeHTTPClientError?) {
+            guard !done else { return }
+            done = true
+            finalError = error
+            doneSemaphore.signal()
+        }
+
+        func processBuffer() {
+            guard !done else { return }
+            if !headerParsed {
+                guard let headerRange = buffer.range(of: separator) else { return }
+                let headerData = buffer.subdata(in: buffer.startIndex..<headerRange.lowerBound)
+                buffer.removeSubrange(buffer.startIndex..<headerRange.upperBound)
+                guard let headerText = String(data: headerData, encoding: .isoLatin1) else {
+                    finish(.invalidResponse)
+                    return
+                }
+                var lines = headerText.components(separatedBy: "\r\n")
+                guard let statusLine = lines.first else {
+                    finish(.invalidResponse)
+                    return
+                }
+                let statusParts = statusLine.split(separator: " ", maxSplits: 2)
+                guard statusParts.count >= 2, let status = Int(statusParts[1]) else {
+                    finish(.invalidResponse)
+                    return
+                }
+                lines.removeFirst()
+                var headers: [String: String] = [:]
+                for line in lines {
+                    guard let colon = line.firstIndex(of: ":") else { continue }
+                    let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                    let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    headers[name] = value
+                }
+                if let lengthText = headers["content-length"], let length = Int(lengthText) {
+                    expectedBodyLength = length
+                }
+                headerParsed = true
+                guard (200..<300).contains(status) else {
+                    finish(.http(status))
+                    return
+                }
+                onResponse(ParsedResponse(statusCode: status, headers: headers, body: Data()))
+            }
+            guard !done else { return }
+            if let expectedBodyLength {
+                let remaining = expectedBodyLength - forwarded
+                if remaining <= 0 {
+                    finish(nil)
+                    return
+                }
+                if buffer.count > remaining {
+                    buffer = Data(buffer.prefix(remaining))
+                }
+            }
+            if !buffer.isEmpty {
+                if !shouldContinue() {
+                    finish(.cancelled)
+                    return
+                }
+                let chunk = buffer
+                buffer.removeAll(keepingCapacity: true)
+                forwarded += chunk.count
+                onBody(chunk)
+                if let expectedBodyLength, forwarded >= expectedBodyLength {
+                    finish(nil)
+                }
+            }
+        }
+
+        func receiveNext() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { data, _, isComplete, error in
+                if let data, !data.isEmpty {
+                    buffer.append(data)
+                    processBuffer()
+                }
+                if done { return }
+                if let error {
+                    finish(.connectFailed(error.localizedDescription))
+                    return
+                }
+                if isComplete {
+                    if !headerParsed {
+                        finish(.invalidResponse)
+                    } else if let expectedBodyLength, forwarded < expectedBodyLength {
+                        finish(.invalidResponse)
+                    } else {
+                        finish(nil)
+                    }
+                    return
+                }
+                if !shouldContinue() {
+                    finish(.cancelled)
+                    return
+                }
+                receiveNext()
+            }
+        }
+        receiveNext()
+
+        if doneSemaphore.wait(timeout: .now() + timeout) == .success {
+            connection.cancel()
+            if let finalError {
+                throw finalError
+            }
+            return
+        }
+        connection.cancel()
+        throw RangeHTTPClientError.timedOut
     }
 
     static func parse(_ data: Data) -> ParsedResponse? {

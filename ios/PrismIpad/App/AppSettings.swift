@@ -1,27 +1,51 @@
 import SwiftUI
 
 enum ThemeMode: String, CaseIterable, Identifiable {
-    case dark
-    case light
     case system
+    case light
+    case dark
+    case black
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .dark: return "Dark"
-        case .light: return "Light"
         case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        case .black: return "Black"
         }
     }
 
     var colorScheme: ColorScheme? {
         switch self {
-        case .dark: return .dark
-        case .light: return .light
         case .system: return nil
+        case .light: return .light
+        case .dark, .black: return .dark
         }
     }
+}
+
+/// Glass styles from Prism: off (solid surfaces), frosted glass, or Liquid Glass (regular/clear).
+enum GlassStyle: String, CaseIterable, Identifiable {
+    case off
+    case frosted
+    case liquid
+    case liquidClear
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .frosted: return "Frosted Glass"
+        case .liquid: return "Liquid Glass · Regular"
+        case .liquidClear: return "Liquid Glass · Clear"
+        }
+    }
+
+    var isLiquid: Bool { self == .liquid || self == .liquidClear }
+    var isOn: Bool { self != .off }
 }
 
 struct Option: Identifiable, Hashable {
@@ -32,23 +56,28 @@ struct Option: Identifiable, Hashable {
 
 struct AccentOption: Identifiable, Hashable {
     let name: String
-    let color: Color
+    let rgb: RGBColor
     var id: String { name }
+    var color: Color { rgb.color }
 }
 
 enum AccentPalette {
     static let options: [AccentOption] = [
-        AccentOption(name: "Purple", color: .purple),
-        AccentOption(name: "Pink", color: .pink),
-        AccentOption(name: "Blue", color: .blue),
-        AccentOption(name: "Teal", color: .teal),
-        AccentOption(name: "Orange", color: .orange),
-        AccentOption(name: "Red", color: .red),
-        AccentOption(name: "Indigo", color: .indigo)
+        AccentOption(name: "Purple", rgb: RGBColor(hex: 0x8B5CF6)),
+        AccentOption(name: "Pink", rgb: RGBColor(hex: 0xEC4899)),
+        AccentOption(name: "Blue", rgb: RGBColor(hex: 0x3B82F6)),
+        AccentOption(name: "Teal", rgb: RGBColor(hex: 0x14B8A6)),
+        AccentOption(name: "Orange", rgb: RGBColor(hex: 0xF97316)),
+        AccentOption(name: "Red", rgb: RGBColor(hex: 0xEF4444)),
+        AccentOption(name: "Indigo", rgb: RGBColor(hex: 0x6366F1))
     ]
 
+    static func rgb(named name: String) -> RGBColor {
+        options.first { $0.name == name }?.rgb ?? RGBColor(hex: 0x8B5CF6)
+    }
+
     static func color(named name: String) -> Color {
-        options.first { $0.name == name }?.color ?? .purple
+        rgb(named: name).color
     }
 }
 

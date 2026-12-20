@@ -397,6 +397,12 @@ public actor InnerTubeClient {
         throw lastError
     }
 
+    /// Fetches `visitorData` ahead of the first playback request so the first Play doesn't
+    /// have to wait for it.
+    public func warmUp() async {
+        _ = await ensureVisitorData()
+    }
+
     /// Obtains (and caches) the `visitorData` value that the VISIONOS player client needs.
     private func ensureVisitorData(forceRefresh: Bool = false) async -> String? {
         if !forceRefresh, let visitorData, !visitorData.isEmpty {

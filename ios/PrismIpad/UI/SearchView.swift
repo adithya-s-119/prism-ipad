@@ -23,6 +23,7 @@ private enum SearchFilter: String, CaseIterable, Identifiable {
 
 struct SearchView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.prismAccent) private var accent
     @AppStorage("recentSearchQueries") private var recentSearchesJSON = "[]"
     @State private var query = ""
     @State private var results: SearchResults?
@@ -251,7 +252,7 @@ struct SearchView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(
-                                filter == option ? Color.accentColor : Color.primary.opacity(0.08),
+                                filter == option ? accent : Color.primary.opacity(0.08),
                                 in: Capsule()
                             )
                     }

@@ -9,11 +9,15 @@ public struct ResolvedStream: Equatable, Sendable {
     public let url: URL
     public let mimeType: String
     public let bitrate: Int
+    /// Total media size from the player response, when known. Lets the resource loader answer
+    /// content-information probes immediately instead of opening an extra connection.
+    public let contentLength: Int64?
 
-    public init(url: URL, mimeType: String, bitrate: Int) {
+    public init(url: URL, mimeType: String, bitrate: Int, contentLength: Int64? = nil) {
         self.url = url
         self.mimeType = mimeType
         self.bitrate = bitrate
+        self.contentLength = contentLength
     }
 }
 
@@ -80,7 +84,12 @@ public final class StreamResolver: @unchecked Sendable {
         }
 
         if let url = format.url {
-            return ResolvedStream(url: url, mimeType: format.mimeType, bitrate: format.bitrate)
+            return ResolvedStream(
+                url: url,
+                mimeType: format.mimeType,
+                bitrate: format.bitrate,
+                contentLength: format.contentLength.map(Int64.init)
+            )
         }
 
         guard let cipherString = format.signatureCipher,
@@ -125,7 +134,12 @@ public final class StreamResolver: @unchecked Sendable {
         guard let finalURL = components.url else {
             throw StreamResolverError.unsupportedCipher
         }
-        return ResolvedStream(url: finalURL, mimeType: format.mimeType, bitrate: format.bitrate)
+        return ResolvedStream(
+            url: finalURL,
+            mimeType: format.mimeType,
+            bitrate: format.bitrate,
+            contentLength: format.contentLength.map(Int64.init)
+        )
     }
 
     private func cachedPlayerJS(for url: URL) async throws -> String {

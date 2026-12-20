@@ -44,6 +44,18 @@ final class PlaybackController {
     @ObservationIgnored private var lastNonZeroVolume: Float = 1.0
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
+    @ObservationIgnored private var nowPlayingArtworkToken = 0
+    @ObservationIgnored private var prefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var prefetchedStream: (videoId: String, quality: AudioQuality, stream: ResolvedStream)?
+    @ObservationIgnored private var radioPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var prefetchedRadio: (videoId: String, tracks: [Track])?
+    @ObservationIgnored private var suppressRadioPrefetchVideoId: String?
+
+    /// Live playback clock for karaoke lyrics (reads AVPlayer directly for smooth 30 fps fills).
+    var livePosition: TimeInterval {
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? max(0, seconds) : currentTime
+    }
 
     init(
         client: InnerTubeClient,
@@ -89,21 +101,36 @@ final class PlaybackController {
         await startCurrentTrack()
     }
 
-    /// Builds a radio/mix queue seeded from `track` (falls back to playing just the track).
+    /// Plays `track` immediately and swaps in YouTube Music's radio/mix queue once it arrives,
+    /// so Start Radio never waits on the queue request before audio begins.
     func playRadio(for track: Track) async {
         errorMessage = nil
-        isLoading = true
+        let client = self.client
         log.info("radio request video=\(track.videoId, privacy: .public)")
-        var tracks = [track]
-        if let radio = try? await client.radio(videoId: track.videoId), !radio.tracks.isEmpty {
-            tracks = radio.tracks
+        let radioTask = Task { try? await client.radio(videoId: track.videoId) }
+        suppressRadioPrefetchVideoId = track.videoId
+        queue = Queue(tracks: [track], startAt: 0)
+        await startCurrentTrack()
+        guard currentTrack?.videoId == track.videoId else {
+            if suppressRadioPrefetchVideoId == track.videoId { suppressRadioPrefetchVideoId = nil }
+            return
+        }
+        if let radio = await radioTask.value, !radio.tracks.isEmpty {
+            var tracks = radio.tracks
             if !tracks.contains(where: { $0.videoId == track.videoId }) {
                 tracks.insert(track, at: 0)
             }
+            let startIndex = tracks.firstIndex(where: { $0.videoId == track.videoId }) ?? 0
+            if currentTrack?.videoId == track.videoId {
+                queue = Queue(tracks: tracks, startAt: startIndex)
+                log.info("radio ready video=\(track.videoId, privacy: .public) tracks=\(tracks.count, privacy: .public)")
+                prefetchNextTrackIfNeeded()
+                prefetchRadioIfNeeded()
+            }
         }
-        let startIndex = tracks.firstIndex(where: { $0.videoId == track.videoId }) ?? 0
-        queue = Queue(tracks: tracks, startAt: startIndex)
-        await startCurrentTrack()
+        if suppressRadioPrefetchVideoId == track.videoId {
+            suppressRadioPrefetchVideoId = nil
+        }
     }
 
     func togglePlayPause() {
@@ -334,7 +361,23 @@ final class PlaybackController {
 
     private func resolveAndPlay(track: Track, resumeAt: TimeInterval?) async {
         isLoading = true
-        log.info("resolve begin video=\(track.videoId, privacy: .public) quality=\(self.currentQuality().rawValue, privacy: .public)")
+        let startedAt = Date()
+        let quality = currentQuality()
+        log.info("resolve begin video=\(track.videoId, privacy: .public) quality=\(quality.rawValue, privacy: .public)")
+
+        if let prefetched = prefetchedStream, prefetched.videoId == track.videoId, prefetched.quality == quality {
+            prefetchedStream = nil
+            guard currentTrack?.videoId == track.videoId else { return }
+            isLoading = false
+            attachAndPlay(stream: prefetched.stream, resumeAt: resumeAt)
+            errorMessage = nil
+            updateNowPlayingInfo()
+            log.info("used prefetched stream video=\(track.videoId, privacy: .public) ms=\(Int(Date().timeIntervalSince(startedAt) * 1000), privacy: .public)")
+            prefetchNextTrackIfNeeded()
+            prefetchRadioIfNeeded()
+            return
+        }
+
         do {
             let info = try await client.player(videoId: track.videoId)
             let formatSummary = info.formats
@@ -342,7 +385,7 @@ final class PlaybackController {
                 .map { "\($0.itag):\($0.bitrate):\($0.url != nil ? "url" : "cipher")" }
                 .joined(separator: ",")
             log.info("player ok video=\(track.videoId, privacy: .public) formats=\(info.formats.count, privacy: .public) audio=\(formatSummary, privacy: .public) js=\(info.playerJSURL != nil ? "yes" : "no", privacy: .public)")
-            let stream = try await resolver.resolve(info, quality: currentQuality())
+            let stream = try await resolver.resolve(info, quality: quality)
             guard currentTrack?.videoId == track.videoId else {
                 log.info("resolve dropped: track changed video=\(track.videoId, privacy: .public)")
                 return
@@ -351,12 +394,15 @@ final class PlaybackController {
             let scheme = stream.url.scheme ?? "-"
             log.info("resolved mime=\(stream.mimeType, privacy: .public) bitrate=\(stream.bitrate, privacy: .public) scheme=\(scheme, privacy: .public) host=\(host, privacy: .public)")
             isLoading = false
-            attachAndPlay(url: stream.url, resumeAt: resumeAt)
+            attachAndPlay(stream: stream, resumeAt: resumeAt)
             errorMessage = nil
             if duration <= 0, let infoDuration = info.durationSeconds {
                 duration = TimeInterval(infoDuration)
             }
             updateNowPlayingInfo()
+            log.info("resolve total ms=\(Int(Date().timeIntervalSince(startedAt) * 1000), privacy: .public) video=\(track.videoId, privacy: .public)")
+            prefetchNextTrackIfNeeded()
+            prefetchRadioIfNeeded()
         } catch {
             guard currentTrack?.videoId == track.videoId else { return }
             isLoading = false
@@ -368,11 +414,11 @@ final class PlaybackController {
         }
     }
 
-    private func attachAndPlay(url: URL, resumeAt: TimeInterval?) {
+    private func attachAndPlay(stream: ResolvedStream, resumeAt: TimeInterval?) {
         itemGeneration &+= 1
         let generation = itemGeneration
-        let item = makePlayerItem(for: url)
-        log.info("attach gen=\(generation, privacy: .public) host=\(url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
+        let item = makePlayerItem(for: stream)
+        log.info("attach gen=\(generation, privacy: .public) host=\(stream.url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
         errorMessage = nil
@@ -391,17 +437,72 @@ final class PlaybackController {
     }
 
     /// Builds an AVPlayerItem whose media requests are served by `StreamResourceLoader`
-    /// (URLSession with explicit finite byte ranges) instead of AVPlayer's own HTTP stack.
-    private func makePlayerItem(for url: URL) -> AVPlayerItem {
-        guard let proxyURL = StreamResourceLoader.proxyURL(for: url) else {
+    /// (explicit finite byte ranges over TCP+TLS HTTP/1.1) instead of AVPlayer's own HTTP stack.
+    private func makePlayerItem(for stream: ResolvedStream) -> AVPlayerItem {
+        guard let proxyURL = StreamResourceLoader.proxyURL(for: stream.url) else {
             resourceLoader = nil
-            return AVPlayerItem(url: url)
+            return AVPlayerItem(url: stream.url)
         }
-        let loader = StreamResourceLoader(realURL: url)
+        let loader = StreamResourceLoader(
+            realURL: stream.url,
+            mimeType: stream.mimeType,
+            contentLength: stream.contentLength
+        )
         resourceLoader = loader
         let asset = AVURLAsset(url: proxyURL)
         asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.prism.music.ios.asset-resource"))
         return AVPlayerItem(asset: asset)
+    }
+
+    // MARK: - Prefetching (next track stream & end-of-queue radio)
+
+    private func prefetchNextTrackIfNeeded() {
+        prefetchTask?.cancel()
+        guard let index = queue.currentIndex, queue.tracks.indices.contains(index + 1) else { return }
+        let next = queue.tracks[index + 1]
+        let quality = currentQuality()
+        if let existing = prefetchedStream, existing.videoId == next.videoId, existing.quality == quality {
+            return
+        }
+        let client = self.client
+        let resolver = self.resolver
+        prefetchTask = Task { [weak self] in
+            do {
+                let info = try await client.player(videoId: next.videoId)
+                try Task.checkCancellation()
+                let stream = try await resolver.resolve(info, quality: quality)
+                try Task.checkCancellation()
+                guard let self, self.player.currentTrack?.videoId != next.videoId else { return }
+                let stillNext: Bool = {
+                    guard let idx = self.queue.currentIndex, self.queue.tracks.indices.contains(idx + 1) else { return false }
+                    return self.queue.tracks[idx + 1].videoId == next.videoId
+                }()
+                if stillNext {
+                    self.prefetchedStream = (next.videoId, quality, stream)
+                    self.log.info("prefetched next video=\(next.videoId, privacy: .public)")
+                }
+            } catch {
+                // Prefetch failures are ignored; normal resolution will fetch the stream.
+            }
+        }
+    }
+
+    private func prefetchRadioIfNeeded() {
+        guard let current = currentTrack else { return }
+        if suppressRadioPrefetchVideoId == current.videoId { return }
+        let autoplay = UserDefaults.standard.object(forKey: "autoplayEnabled") as? Bool ?? true
+        guard autoplay else { return }
+        guard let index = queue.currentIndex, index == queue.tracks.count - 1 else { return }
+        if let existing = prefetchedRadio, existing.videoId == current.videoId { return }
+        let client = self.client
+        radioPrefetchTask?.cancel()
+        radioPrefetchTask = Task { [weak self] in
+            guard let radio = try? await client.radio(videoId: current.videoId) else { return }
+            guard !Task.isCancelled else { return }
+            guard let self, self.currentTrack?.videoId == current.videoId else { return }
+            self.prefetchedRadio = (current.videoId, radio.tracks)
+            self.log.info("prefetched radio video=\(current.videoId, privacy: .public) tracks=\(radio.tracks.count, privacy: .public)")
+        }
     }
 
     // MARK: - Failure handling
@@ -432,7 +533,7 @@ final class PlaybackController {
                 let info = try await client.player(videoId: track.videoId)
                 let stream = try await resolver.resolve(info, quality: currentQuality())
                 guard currentTrack?.videoId == track.videoId else { return }
-                attachAndPlay(url: stream.url, resumeAt: resumeAt)
+                attachAndPlay(stream: stream, resumeAt: resumeAt)
                 updateNowPlayingInfo()
                 return
             } catch {
@@ -520,11 +621,19 @@ final class PlaybackController {
     private func extendWithRadioIfNeeded() async -> Bool {
         let autoplay = UserDefaults.standard.object(forKey: "autoplayEnabled") as? Bool ?? true
         guard autoplay, let current = currentTrack else { return false }
-        log.info("autoplay radio video=\(current.videoId, privacy: .public)")
-        guard let radio = try? await client.radio(videoId: current.videoId) else { return false }
+        var radioTracks: [Track]
+        if let prefetched = prefetchedRadio, prefetched.videoId == current.videoId {
+            prefetchedRadio = nil
+            radioTracks = prefetched.tracks
+            log.info("autoplay using prefetched radio video=\(current.videoId, privacy: .public)")
+        } else {
+            log.info("autoplay radio video=\(current.videoId, privacy: .public)")
+            guard let radio = try? await client.radio(videoId: current.videoId) else { return false }
+            radioTracks = radio.tracks
+        }
         let existing = Set(queue.tracks.map(\.videoId))
         var added = 0
-        for track in radio.tracks where !existing.contains(track.videoId) && track.videoId != current.videoId {
+        for track in radioTracks where !existing.contains(track.videoId) && track.videoId != current.videoId {
             queue.append(track)
             added += 1
         }
@@ -749,10 +858,27 @@ final class PlaybackController {
         guard let url = track.thumbnailURL, nowPlayingArtworkKey != track.videoId else { return }
         nowPlayingArtworkKey = track.videoId
         nowPlayingArtwork = nil
+        nowPlayingArtworkToken &+= 1
+        let token = nowPlayingArtworkToken
         Task { [weak self] in
             guard let self else { return }
             guard let image = await Self.loadImage(from: url) else { return }
-            guard self.currentTrack?.videoId == track.videoId else { return }
+            guard self.currentTrack?.videoId == track.videoId, self.nowPlayingArtworkToken == token else { return }
+            self.nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.updateNowPlayingInfo()
+        }
+    }
+
+    /// Replaces the lock-screen artwork once a high-resolution cover URL has been resolved.
+    func updateNowPlayingArtwork(url: URL, for track: Track) {
+        guard currentTrack?.videoId == track.videoId else { return }
+        nowPlayingArtworkKey = track.videoId
+        nowPlayingArtworkToken &+= 1
+        let token = nowPlayingArtworkToken
+        Task { [weak self] in
+            guard let self else { return }
+            guard let image = await Self.loadImage(from: url) else { return }
+            guard self.currentTrack?.videoId == track.videoId, self.nowPlayingArtworkToken == token else { return }
             self.nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self.updateNowPlayingInfo()
         }

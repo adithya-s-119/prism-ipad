@@ -3,6 +3,7 @@ import PrismKit
 
 struct QueueView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.prismAccent) private var accent
 
     private var upcoming: [(offset: Int, element: Track)] {
         let queue = model.player.queue
@@ -94,7 +95,7 @@ struct QueueView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                     .font(.subheadline.weight(highlighted ? .bold : .medium))
-                    .foregroundStyle(highlighted ? Color.accentColor : Color.primary)
+                    .foregroundStyle(highlighted ? accent : Color.primary)
                     .lineLimit(1)
                 Text(track.artist)
                     .font(.caption)
@@ -104,7 +105,7 @@ struct QueueView: View {
             Spacer(minLength: 4)
             if highlighted {
                 Image(systemName: "waveform")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(accent)
                     .font(.caption)
             } else if let duration = track.durationSeconds {
                 Text(TrackRow.format(duration))

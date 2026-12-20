@@ -1,36 +1,44 @@
 import SwiftUI
 import PrismKit
 
-/// Apple Music-style player: blurred artwork backdrop, large cover (or full lyric view when
-/// toggled), left-aligned title/artist with like + options, progress with remaining time,
-/// glyph transport row (shuffle, previous, play/pause, next, repeat), volume slider, and
-/// lyrics / Up Next buttons along the bottom.
+/// Two-column player modelled on BitChord/Prism: the left column holds the large cover (high
+/// resolution from the Apple Music catalogue), title/artist with like + options, progress,
+/// transport, volume and utility buttons; the right column shows karaoke lyrics (word/syllable
+/// fill on the live playback clock) with album-art colors behind everything.
 struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
+    @AppStorage("syncThemeWithArtwork") private var syncThemeWithArtwork = true
+    @AppStorage("themeLightPreset") private var themeLightPreset = "PRISM"
+    @AppStorage("accentColorName") private var accentColorName = "Purple"
+    @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
+    @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
     @State private var isEditingTime = false
     @State private var editingTime: TimeInterval = 0
-    @State private var showLyrics = false
     @State private var showLyricsSearch = false
     @State private var showQueue = false
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                backdrop
+                PrismBackground()
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped()
+                scrim
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .allowsHitTesting(false)
                 if let track = model.player.currentTrack {
                     VStack(spacing: 0) {
-                        topBar(track: track)
-                        Spacer(minLength: 4)
-                        playerColumn(track: track, size: proxy.size)
-                        Spacer(minLength: 4)
-                        bottomBar
+                        topBar
+                        HStack(alignment: .center, spacing: 28) {
+                            leftColumn(track: track, size: proxy.size)
+                            rightColumn(track: track)
+                        }
+                        .padding(.horizontal, 28)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     }
-                    .padding(.horizontal, 24)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 } else {
                     VStack(spacing: 16) {
@@ -45,10 +53,13 @@ struct NowPlayingView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
-        .onChange(of: model.player.currentTrack) { _, _ in
+        .onAppear {
+            model.loadArtworkAndPalette(for: model.player.currentTrack)
+        }
+        .onChange(of: model.player.currentTrack) { _, track in
             isEditingTime = false
             editingTime = 0
-            showLyrics = false
+            model.loadArtworkAndPalette(for: track)
         }
         .sheet(isPresented: $showLyricsSearch) {
             LyricsSearchSheet()
@@ -58,26 +69,31 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - Backdrop
+    private var themeAccent: Color {
+        ThemeResolver.resolve(
+            syncArtwork: syncThemeWithArtwork,
+            palette: model.artworkPalette,
+            presetKey: themeLightPreset,
+            accentName: accentColorName,
+            dark: colorScheme == .dark
+        ).accent.color
+    }
 
-    private var backdrop: some View {
-        ZStack {
-            PrismBackground()
-            BackdropArtwork(url: model.player.currentTrack?.thumbnailURL)
-            LinearGradient(
-                colors: colorScheme == .dark
-                    ? [Color.black.opacity(0.34), Color.black.opacity(0.84)]
-                    : [Color.white.opacity(0.50), Color.white.opacity(0.88)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        .ignoresSafeArea()
+    // MARK: - Backdrop scrim
+
+    private var scrim: some View {
+        LinearGradient(
+            colors: colorScheme == .dark
+                ? [Color.black.opacity(0.18), Color.black.opacity(0.46)]
+                : [Color.white.opacity(0.32), Color.white.opacity(0.58)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
     // MARK: - Top bar
 
-    private func topBar(track: Track) -> some View {
+    private var topBar: some View {
         HStack(spacing: 12) {
             Button {
                 dismiss()
@@ -85,62 +101,14 @@ struct NowPlayingView: View {
                 Label("Back", systemImage: "chevron.down")
                     .font(.subheadline.weight(.semibold))
                     .labelStyle(.titleAndIcon)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
             }
             .glassButtonStyle()
-            .fixedSize()
-            .layoutPriority(1)
             .accessibilityLabel("Back")
-
             Spacer(minLength: 8)
-
-            Menu {
-                Button {
-                    model.toggleLike(track)
-                } label: {
-                    Label(isLiked(track) ? "Unlike" : "Like", systemImage: isLiked(track) ? "heart.slash" : "heart")
-                }
-                Button {
-                    Task { await model.player.playRadio(for: track) }
-                } label: {
-                    Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
-                }
-                Button {
-                    model.player.playNext(track)
-                } label: {
-                    Label("Play Next", systemImage: "arrow.uturn.forward")
-                }
-                Button {
-                    model.player.enqueue(track)
-                } label: {
-                    Label("Add to Queue", systemImage: "plus.circle")
-                }
-                if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.videoId)") {
-                    ShareLink(item: shareURL) {
-                        Label("Share Song", systemImage: "square.and.arrow.up")
-                    }
-                }
-                Menu {
-                    Button("Off") { model.player.cancelSleepTimer() }
-                    Button("15 Minutes") { model.player.startSleepTimer(minutes: 15) }
-                    Button("30 Minutes") { model.player.startSleepTimer(minutes: 30) }
-                    Button("60 Minutes") { model.player.startSleepTimer(minutes: 60) }
-                    Button("End of Track") { model.player.sleepAfterCurrentTrack() }
-                } label: {
-                    Label("Sleep Timer", systemImage: "moon.zzz")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.headline)
-                    .frame(width: 38, height: 38)
-            }
-            .glassButtonStyle()
-            .fixedSize()
-            .layoutPriority(1)
-            .accessibilityLabel("Track options")
         }
+        .padding(.horizontal, 24)
         .padding(.top, 8)
+        .padding(.bottom, 4)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 24)
@@ -152,83 +120,149 @@ struct NowPlayingView: View {
         )
     }
 
-    // MARK: - Center column
+    // MARK: - Left column
 
-    private func playerColumn(track: Track, size: CGSize) -> some View {
-        let contentWidth = min(max(size.width - 48, 280), 540)
-        let artAreaHeight = min(contentWidth, max(size.height * 0.46, 180), 430)
-        let lyricsAreaHeight = min(max(size.height * 0.52, 240), 470)
+    private func leftColumn(track: Track, size: CGSize) -> some View {
+        let leftWidth = min(max(size.width * 0.34, 274), 440)
+        let availableHeight = max(size.height - 96, 420)
+        let artSize = min(leftWidth, max(availableHeight * 0.45, 150))
+        let artworkURL = model.resolvedArtworkURL ?? track.thumbnailURL
         return VStack(spacing: 0) {
-            Group {
-                if showLyrics {
-                    AppleMusicLyricsView(track: track, showSearch: $showLyricsSearch)
-                } else {
-                    ArtworkView(url: track.thumbnailURL, size: artAreaHeight, cornerRadius: 14)
-                        .shadow(
-                            color: .black.opacity(colorScheme == .dark ? 0.55 : 0.22),
-                            radius: 34,
-                            y: 16
-                        )
-                }
-            }
-            .frame(width: contentWidth, height: showLyrics ? lyricsAreaHeight : artAreaHeight)
-            .padding(.bottom, 16)
-
-            titleRow(track: track, width: contentWidth)
-                .padding(.bottom, 12)
-
+            Spacer(minLength: 0)
+            ArtworkView(url: artworkURL, size: artSize, cornerRadius: 12)
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.55 : 0.22),
+                    radius: 34,
+                    y: 16
+                )
+                .padding(.bottom, 14)
+            titleRow(track: track, width: leftWidth)
+                .padding(.bottom, 10)
             if let error = model.player.errorMessage {
                 errorBanner(error)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 8)
             }
             if model.player.isLoading {
                 loadingRow
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 6)
             }
             if model.player.sleepTimerEndsAt != nil || model.player.stopAfterCurrentTrack {
                 sleepStatusRow
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 6)
             }
-
             progressSection
-                .frame(width: contentWidth)
-                .padding(.bottom, 12)
-
+                .frame(width: leftWidth)
+                .padding(.bottom, 8)
             transportRow
-                .frame(width: contentWidth)
-                .padding(.bottom, 14)
-
+                .frame(width: leftWidth)
+                .padding(.bottom, 12)
             volumeRow
-                .frame(width: contentWidth)
+                .frame(maxWidth: min(leftWidth, 330))
+                .padding(.bottom, 10)
+            utilityRow
+                .frame(width: leftWidth)
+            Spacer(minLength: 0)
         }
+        .frame(width: leftWidth)
     }
 
     private func titleRow(track: Track, width: CGFloat) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
-                    .font(.title2.weight(.bold))
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(track.artist)
-                    .font(.title3)
+                Text(subtitle(for: track))
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             Button {
                 model.toggleLike(track)
             } label: {
                 Image(systemName: isLiked(track) ? "heart.fill" : "heart")
-                    .font(.title3)
-                    .foregroundStyle(isLiked(track) ? Color.pink : Color.secondary)
-                    .frame(width: 38, height: 38)
-                    .contentShape(Rectangle())
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(isLiked(track) ? Color.pink : Color.primary.opacity(0.85))
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isLiked(track) ? "Unlike" : "Like")
+
+            menuButton(track: track)
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: width)
+    }
+
+    private func menuButton(track: Track) -> some View {
+        Menu {
+            Button {
+                model.toggleLike(track)
+            } label: {
+                Label(isLiked(track) ? "Unlike" : "Like", systemImage: isLiked(track) ? "heart.slash" : "heart")
+            }
+            Button {
+                Task { await model.player.playRadio(for: track) }
+            } label: {
+                Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+            }
+            Button {
+                model.player.playNext(track)
+            } label: {
+                Label("Play Next", systemImage: "arrow.uturn.forward")
+            }
+            Button {
+                model.player.enqueue(track)
+            } label: {
+                Label("Add to Queue", systemImage: "plus.circle")
+            }
+            if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.videoId)") {
+                ShareLink(item: shareURL) {
+                    Label("Share Song", systemImage: "square.and.arrow.up")
+                }
+            }
+            Menu {
+                Button("Off") { model.player.cancelSleepTimer() }
+                Button("15 Minutes") { model.player.startSleepTimer(minutes: 15) }
+                Button("30 Minutes") { model.player.startSleepTimer(minutes: 30) }
+                Button("60 Minutes") { model.player.startSleepTimer(minutes: 60) }
+                Button("End of Track") { model.player.sleepAfterCurrentTrack() }
+            } label: {
+                Label("Sleep Timer", systemImage: "moon.zzz")
+            }
+            Menu {
+                Button("Earlier by 0.25 s") { lyricsOffsetMs -= 250 }
+                Button("Earlier by 0.5 s") { lyricsOffsetMs -= 500 }
+                Button("Later by 0.25 s") { lyricsOffsetMs += 250 }
+                Button("Later by 0.5 s") { lyricsOffsetMs += 500 }
+                Button("Reset Sync") { lyricsOffsetMs = 0 }
+            } label: {
+                Label("Lyrics Sync", systemImage: "waveform")
+            }
+            Button {
+                showLyricsSearch = true
+            } label: {
+                Label("Search Lyrics", systemImage: "magnifyingglass")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.primary.opacity(0.85))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)))
+        }
+        .accessibilityLabel("Track options")
+    }
+
+    private func subtitle(for track: Track) -> String {
+        if let album = track.album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
+            return "\(track.artist) — \(album)"
+        }
+        return track.artist
     }
 
     private func errorBanner(_ error: String) -> some View {
@@ -241,7 +275,7 @@ struct NowPlayingView: View {
         }
         .foregroundStyle(.orange)
         .padding(10)
-        .frame(maxWidth: 500, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color.black.opacity(colorScheme == .dark ? 0.30 : 0.08),
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -255,6 +289,7 @@ struct NowPlayingView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -270,6 +305,7 @@ struct NowPlayingView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             HStack(spacing: 6) {
@@ -280,13 +316,14 @@ struct NowPlayingView: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     // MARK: - Progress
 
     private var progressSection: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             Slider(
                 value: Binding(
                     get: {
@@ -310,8 +347,13 @@ struct NowPlayingView: View {
                     }
                 }
             )
+            .tint(themeAccent)
             HStack {
                 Text(Self.timeString(isEditingTime ? editingTime : model.player.currentTime))
+                Spacer()
+                Text(audioQuality == AudioQuality.normal.rawValue ? "AAC · Normal" : "AAC · High")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                 Spacer()
                 Text("-" + Self.timeString(remainingTime))
             }
@@ -334,90 +376,88 @@ struct NowPlayingView: View {
                 model.player.toggleShuffle()
             } label: {
                 Image(systemName: "shuffle")
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(model.player.queue.isShuffled ? Color.accentColor : Color.primary)
-                    .frame(width: 46, height: 46)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(model.player.queue.isShuffled ? themeAccent : Color.primary)
+                    .frame(width: 40, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Shuffle")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Button {
                 Task { await model.player.previous() }
             } label: {
                 Image(systemName: "backward.end.fill")
-                    .font(.system(size: 26, weight: .medium))
-                    .frame(width: 54, height: 54)
+                    .font(.system(size: 22, weight: .medium))
+                    .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Previous")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Button {
                 model.player.togglePlayPause()
             } label: {
                 Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 40, weight: .medium))
+                    .font(.system(size: 34, weight: .medium))
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 70, height: 70)
+                    .frame(width: 62, height: 62)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.player.isPlaying ? "Pause" : "Play")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Button {
                 Task { await model.player.next() }
             } label: {
                 Image(systemName: "forward.end.fill")
-                    .font(.system(size: 26, weight: .medium))
-                    .frame(width: 54, height: 54)
+                    .font(.system(size: 22, weight: .medium))
+                    .frame(width: 46, height: 46)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Next")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Button {
                 model.player.cycleRepeat()
             } label: {
                 Image(systemName: repeatIcon)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(model.player.queue.repeatMode == .off ? Color.primary : Color.accentColor)
-                    .frame(width: 46, height: 46)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(model.player.queue.repeatMode == .off ? Color.primary : themeAccent)
+                    .frame(width: 40, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Repeat")
         }
-        .frame(maxWidth: 470)
     }
 
     private var repeatIcon: String {
         switch model.player.queue.repeatMode {
-        case .off: return "repeat"
-        case .all: return "repeat"
+        case .off, .all: return "repeat"
         case .one: return "repeat.1"
         }
     }
 
-    // MARK: - Volume
+    // MARK: - Volume & utility
 
     private var volumeRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 model.player.toggleMute()
             } label: {
                 Image(systemName: model.player.volume <= 0.001 ? "speaker.slash.fill" : "speaker.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -430,52 +470,132 @@ struct NowPlayingView: View {
                 ),
                 in: 0...1
             )
+            .tint(themeAccent)
             .accessibilityLabel("Volume")
 
             Image(systemName: "speaker.wave.3.fill")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: 430)
     }
 
-    // MARK: - Bottom bar
-
-    private var bottomBar: some View {
-        HStack {
+    private var utilityRow: some View {
+        HStack(spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.28)) {
-                    showLyrics.toggle()
-                }
+                showLyricsSearch = true
             } label: {
-                Image(systemName: "quote.bubble")
-                    .font(.title3)
-                    .foregroundStyle(showLyrics ? Color.accentColor : Color.primary)
-                    .frame(width: 46, height: 46)
-                    .contentShape(Rectangle())
+                Label("Lyrics", systemImage: "quote.bubble")
+                    .font(.caption.weight(.semibold))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showLyrics ? "Show cover" : "Show lyrics")
+            .glassButtonStyle()
+            .accessibilityLabel("Search Lyrics")
 
-            Spacer()
+            Spacer(minLength: 4)
 
             AirPlayButton()
-                .frame(width: 40, height: 40)
+                .frame(width: 34, height: 34)
                 .accessibilityLabel("AirPlay")
+
+            Spacer(minLength: 4)
 
             Button {
                 showQueue = true
             } label: {
-                Image(systemName: "list.bullet")
-                    .font(.title3)
-                    .frame(width: 46, height: 46)
-                    .contentShape(Rectangle())
+                Label("Queue", systemImage: "list.bullet")
+                    .font(.caption.weight(.semibold))
             }
-            .buttonStyle(.plain)
+            .glassButtonStyle()
             .accessibilityLabel("Up Next")
         }
-        .frame(maxWidth: 560)
-        .padding(.bottom, 8)
+    }
+
+    // MARK: - Right column (lyrics)
+
+    private func rightColumn(track: Track) -> some View {
+        VStack(spacing: 6) {
+            lyricsHeader
+            lyricsBody(track: track)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var lyricsHeader: some View {
+        if let lyrics = model.player.lyrics {
+            HStack(spacing: 8) {
+                Text(lyricsBadge(lyrics))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary.opacity(0.85))
+                Spacer()
+                if lyricsOffsetMs != 0 {
+                    Text(String(format: "Sync %+.2fs", lyricsOffsetMs / 1000.0))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Button("Reset") { lyricsOffsetMs = 0 }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(themeAccent)
+                }
+            }
+            .padding(.horizontal, 4)
+        } else {
+            Color.clear.frame(height: 14)
+        }
+    }
+
+    private func lyricsBadge(_ lyrics: Lyrics) -> String {
+        let source = lyrics.source ?? "Lyrics"
+        if lyrics.hasTimedParts {
+            return "\(source) · Word synced"
+        }
+        if lyrics.isSynced {
+            return "\(source) · Synced"
+        }
+        return source
+    }
+
+    @ViewBuilder
+    private func lyricsBody(track: Track) -> some View {
+        if let lyrics = model.player.lyrics, lyrics.isSynced {
+            KaraokeLyricsView(lyrics: lyrics)
+                .id("\(track.videoId)|\(lyrics.source ?? "")|\(lyrics.synced.count)")
+        } else if let lyrics = model.player.lyrics, let plain = lyrics.plain, !plain.isEmpty {
+            ScrollView {
+                Text(plain)
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .lineSpacing(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 10)
+            }
+        } else if model.player.isLoadingLyrics && model.player.lyricsEnabled {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Looking for lyrics…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "quote.bubble")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text(model.player.lyricsEnabled ? "No lyrics found" : "Lyrics are turned off in Settings")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if model.player.lyricsEnabled {
+                    Button {
+                        showLyricsSearch = true
+                    } label: {
+                        Label("Search Lyrics", systemImage: "magnifyingglass")
+                    }
+                    .glassButtonStyle()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
     // MARK: - Helpers
@@ -488,137 +608,6 @@ struct NowPlayingView: View {
     static func timeString(_ time: TimeInterval) -> String {
         let total = Int(max(0, time.rounded(.down)))
         return String(format: "%d:%02d", total / 60, total % 60)
-    }
-}
-
-// MARK: - Apple Music-style lyric view
-
-private struct AppleMusicLyricsView: View {
-    @Environment(AppModel.self) private var model
-    let track: Track
-    @Binding var showSearch: Bool
-    @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
-    @State private var userScrolledRecently = false
-    @State private var scrollResetTask: Task<Void, Never>?
-
-    var body: some View {
-        Group {
-            if let lyrics = model.player.lyrics {
-                if lyrics.isSynced {
-                    syncedView(lyrics.synced)
-                } else if let plain = lyrics.plain, !plain.isEmpty {
-                    ScrollView {
-                        Text(plain)
-                            .font(.title3.weight(.semibold))
-                            .multilineTextAlignment(.leading)
-                            .lineSpacing(7)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 10)
-                    }
-                } else {
-                    emptyView
-                }
-            } else if model.player.isLoadingLyrics {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("Looking for lyrics…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                emptyView
-            }
-        }
-    }
-
-    private func currentLineIndex(in lines: [LyricLine], time: TimeInterval) -> Int? {
-        let offset = lyricsOffsetMs / 1000.0
-        var result: Int?
-        for (index, line) in lines.enumerated() {
-            if line.time <= time + 0.15 - offset {
-                result = index
-            } else {
-                break
-            }
-        }
-        return result
-    }
-
-    private func syncedView(_ lines: [LyricLine]) -> some View {
-        let activeIndex = currentLineIndex(in: lines, time: model.player.currentTime)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                        Button {
-                            model.player.seek(to: line.time)
-                        } label: {
-                            Text(line.text)
-                                .font(index == activeIndex ? .title2.weight(.bold) : .title3.weight(.semibold))
-                                .foregroundStyle(
-                                    index == activeIndex
-                                        ? Color.primary
-                                        : Color.primary.opacity(0.42)
-                                )
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .id(index)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 12)
-            }
-            .onAppear {
-                if let activeIndex {
-                    proxy.scrollTo(activeIndex, anchor: .center)
-                }
-            }
-            .onChange(of: activeIndex) { _, newValue in
-                guard let newValue, !userScrolledRecently else { return }
-                withAnimation(.easeInOut(duration: 0.4)) {
-                    proxy.scrollTo(newValue, anchor: .center)
-                }
-            }
-            .simultaneousGesture(
-                DragGesture()
-                    .onChanged { _ in
-                        userScrolledRecently = true
-                        scrollResetTask?.cancel()
-                    }
-                    .onEnded { _ in
-                        scrollResetTask?.cancel()
-                        scrollResetTask = Task {
-                            try? await Task.sleep(for: .seconds(4))
-                            guard !Task.isCancelled else { return }
-                            userScrolledRecently = false
-                        }
-                    }
-            )
-        }
-    }
-
-    private var emptyView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "quote.bubble")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text(model.player.lyricsEnabled ? "No lyrics found" : "Lyrics are turned off in Settings")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if model.player.lyricsEnabled {
-                Button {
-                    showSearch = true
-                } label: {
-                    Label("Search lyrics", systemImage: "magnifyingglass")
-                }
-                .glassButtonStyle()
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -638,35 +627,5 @@ private struct PlaybackQueueSheet: View {
                     }
                 }
         }
-    }
-}
-
-// MARK: - Backdrop artwork
-
-private struct BackdropArtwork: View {
-    let url: URL?
-
-    var body: some View {
-        Group {
-            if let url {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    default:
-                        Color.clear
-                    }
-                }
-            } else {
-                Color.clear
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .blur(radius: 60)
-        .opacity(0.55)
-        .scaleEffect(1.2)
     }
 }

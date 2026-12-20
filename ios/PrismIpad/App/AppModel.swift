@@ -1,11 +1,13 @@
 import Foundation
 import Observation
 import PrismKit
+import UIKit
 
 @MainActor
 @Observable
 final class AppModel {
     let client: InnerTubeClient
+    let artworkResolver: ArtworkResolver
     let lyricsClient: LyricsClient
     let library: LibraryStore
     let cookies: CookieStore
@@ -23,6 +25,16 @@ final class AppModel {
     private(set) var lastLibrarySync: Date?
     var librarySyncError: String?
 
+    /// High-resolution cover URL for the current track (from the Apple Music catalogue when a
+    /// match is found; views fall back to the track's YouTube thumbnail when nil).
+    private(set) var resolvedArtworkURL: URL?
+    /// Colors extracted from the current cover, driving the album-art synced theme.
+    private(set) var artworkPalette: ArtworkPalette?
+
+    @ObservationIgnored private var artworkTask: Task<Void, Never>?
+    @ObservationIgnored private var artworkTrackId: String?
+    @ObservationIgnored private var artworkCache: [String: URL] = [:]
+
     var isSignedIn: Bool { cookies.cookie != nil }
 
     init() {
@@ -32,17 +44,22 @@ final class AppModel {
         let client = InnerTubeClient(cookie: { cookieBox.get() })
         let lyricsClient = LyricsClient()
         let player = PlaybackController(client: client, lyricsClient: lyricsClient)
+        let artworkResolver = ArtworkResolver()
 
         self.cookies = cookies
         self.library = library
         self.client = client
         self.lyricsClient = lyricsClient
         self.player = player
+        self.artworkResolver = artworkResolver
 
         let lyricsEnabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
         player.lyricsEnabled = lyricsEnabled
         player.onTrackStarted = { [weak library] track in
             library?.recordPlay(track)
+        }
+        Task { [client] in
+            await client.warmUp()
         }
         if cookies.cookie != nil {
             Task { [weak self] in
@@ -68,6 +85,64 @@ final class AppModel {
     func playShuffled(_ tracks: [Track]) async {
         await player.playShuffled(tracks)
     }
+
+    // MARK: - Artwork resolution & cover palette
+
+    /// Resolves a high-resolution cover for `track` (Apple Music / iTunes catalogue via the
+    /// public search API) and extracts its theme palette. Falls back to the track's YouTube
+    /// thumbnail for the palette when no catalogue match exists.
+    func loadArtworkAndPalette(for track: Track?) {
+        let newId = track?.videoId
+        if track != nil, newId == artworkTrackId {
+            return
+        }
+        artworkTrackId = newId
+        artworkTask?.cancel()
+        guard let track else {
+            resolvedArtworkURL = nil
+            artworkPalette = nil
+            return
+        }
+        let cachedHighRes = artworkCache[track.videoId]
+        resolvedArtworkURL = cachedHighRes
+        let fallbackURL = track.thumbnailURL
+        let resolver = artworkResolver
+        artworkTask = Task { [weak self] in
+            guard let self else { return }
+            var highRes = cachedHighRes
+            if highRes == nil {
+                highRes = await resolver.resolveArtwork(for: track)
+                if let highRes {
+                    self.artworkCache[track.videoId] = highRes
+                }
+            }
+            guard !Task.isCancelled, self.player.currentTrack?.videoId == track.videoId else { return }
+            if let highRes {
+                self.resolvedArtworkURL = highRes
+                self.player.updateNowPlayingArtwork(url: highRes, for: track)
+            }
+            guard let artURL = highRes ?? fallbackURL,
+                  let image = await Self.loadArtworkImage(artURL) else {
+                self.artworkPalette = nil
+                return
+            }
+            guard !Task.isCancelled, self.player.currentTrack?.videoId == track.videoId else { return }
+            let palette = await Task.detached(priority: .utility) {
+                ArtworkPalette.extract(from: image)
+            }.value
+            guard !Task.isCancelled, self.player.currentTrack?.videoId == track.videoId else { return }
+            if let palette {
+                self.artworkPalette = palette
+            }
+        }
+    }
+
+    nonisolated private static func loadArtworkImage(_ url: URL) async -> UIImage? {
+        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        return UIImage(data: data)
+    }
+
+    // MARK: - Likes
 
     @discardableResult
     func toggleLike(_ track: Track) -> Bool {
@@ -122,51 +197,96 @@ final class AppModel {
     // MARK: - YouTube Music library sync
 
     /// Loads the account's playlists, albums and artists, two-way syncs Liked Music with
-    /// local likes, and pushes local playlists that aren't on YouTube yet.
+    /// local likes, and pushes local playlists that aren't on YouTube yet. Fetching happens
+    /// concurrently; pushing pending likes/playlists runs in the background after the lists
+    /// are already visible.
     func syncLibrary() async {
         guard isSignedIn, !isSyncingLibrary else { return }
         isSyncingLibrary = true
         librarySyncError = nil
         defer { isSyncingLibrary = false }
 
-        do {
-            let landing = try await client.library()
+        let client = self.client
+        let landingTask = Task { () -> Result<LibraryLanding, Error> in
+            do {
+                return .success(try await client.library())
+            } catch {
+                return .failure(error)
+            }
+        }
+        let likedTask = Task { () -> [Track]? in
+            do {
+                return try await client.likedSongs()
+            } catch {
+                return nil
+            }
+        }
+        let accountTask = Task { () -> AccountInfo? in
+            do {
+                return try await client.accountInfo()
+            } catch {
+                return nil
+            }
+        }
+
+        switch await landingTask.value {
+        case .success(let landing):
             guard isSignedIn else { return }
             remotePlaylists = landing.playlists
             remoteAlbums = landing.albums
             remoteArtists = landing.artists
             likedSongsBrowseId = landing.likedSongsBrowseId ?? InnerTubeParser.likedSongsBrowseId
-        } catch {
+        case .failure:
             librarySyncError = "Couldn't load your YouTube Music library."
             return
         }
 
-        if let liked = try? await client.likedSongs() {
+        var pendingLikes: [String] = []
+        if let liked = await likedTask.value {
             guard isSignedIn else { return }
-            let pendingUploads = library.applyRemoteLikes(remoteTracks: liked)
-            libraryRevision &+= 1
-            for videoId in pendingUploads.prefix(50) {
-                guard isSignedIn else { return }
-                do {
-                    try await client.setLiked(videoId: videoId, liked: true)
-                    library.markYouTubeLike(videoId: videoId, liked: true)
-                } catch {
-                    break
-                }
-            }
+            pendingLikes = library.applyRemoteLikes(remoteTracks: liked)
             libraryRevision &+= 1
         }
-
-        await pushUnlinkedPlaylists()
-        guard isSignedIn else { return }
-        if let info = try? await client.accountInfo() {
+        if let info = await accountTask.value {
+            guard isSignedIn else { return }
             account = info
         }
+        guard isSignedIn else { return }
         lastLibrarySync = Date()
+
+        if !pendingLikes.isEmpty {
+            Task { [weak self] in
+                await self?.pushPendingLikes(pendingLikes)
+            }
+        }
+        if library.snapshot.playlists.contains(where: { $0.remoteId == nil }) {
+            Task { [weak self] in
+                await self?.pushUnlinkedPlaylists()
+            }
+        }
+    }
+
+    private func pushPendingLikes(_ videoIds: [String]) async {
+        var changed = false
+        for videoId in videoIds {
+            guard isSignedIn else { break }
+            do {
+                try await client.setLiked(videoId: videoId, liked: true)
+                library.markYouTubeLike(videoId: videoId, liked: true)
+                changed = true
+            } catch {
+                continue
+            }
+        }
+        if changed {
+            libraryRevision &+= 1
+        }
     }
 
     private func pushUnlinkedPlaylists() async {
-        for playlist in library.snapshot.playlists where playlist.remoteId == nil {
+        let unlinked = library.snapshot.playlists.filter { $0.remoteId == nil }
+        for playlist in unlinked {
+            guard isSignedIn else { return }
             do {
                 let remoteId = try await client.createPlaylist(
                     title: playlist.name,
