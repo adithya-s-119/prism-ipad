@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import os
+import UniformTypeIdentifiers
 
 /// Routes AVPlayer's byte-range requests for a googlevideo stream through our own
 /// TCP + TLS HTTP/1.1 client (`RangeHTTPClient`).
@@ -125,7 +126,13 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
                 .first?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let mime, !mime.isEmpty {
-                info.contentType = mime
+                // CoreMedia expects a UTI here (e.g. "public.mp4" / "public.mpeg-4-audio"),
+                // not a raw MIME type; convert the server's Content-Type through UTType.
+                if let uti = UTType(mimeType: mime)?.identifier {
+                    info.contentType = uti
+                } else {
+                    info.contentType = mime
+                }
             }
         }
         if let total = totalLength(from: response) {

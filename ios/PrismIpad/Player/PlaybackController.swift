@@ -451,11 +451,24 @@ final class PlaybackController {
             @unknown default: statusText = "other"
             }
             let summary = PlaybackController.errorSummary(nsError)
+            var eventStatus = 0
+            var eventDomain = "-"
+            var eventComment = "-"
+            if status == .failed, let event = item.errorLog()?.events.last {
+                eventStatus = event.errorStatusCode
+                eventDomain = event.errorDomain
+                let rawComment = (event.errorComment ?? "-").replacingOccurrences(of: "\n", with: " ")
+                eventComment = String(rawComment.prefix(160))
+                    .replacingOccurrences(of: #"https?://\S+"#, with: "<url>", options: .regularExpression)
+            }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 guard generation == self.itemGeneration else { return }
                 self.log.info("item status=\(statusText, privacy: .public) gen=\(generation, privacy: .public) error=\(summary, privacy: .public)")
                 guard status == .failed else { return }
+                if eventStatus != 0 || eventDomain != "-" {
+                    self.log.error("item errorLog httpStatus=\(eventStatus, privacy: .public) domain=\(eventDomain, privacy: .public) comment=\(eventComment, privacy: .public)")
+                }
                 await self.handleFailure(error: nsError, statusCode: code, generation: generation)
             }
         }
