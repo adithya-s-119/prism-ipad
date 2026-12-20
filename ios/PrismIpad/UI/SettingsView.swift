@@ -435,7 +435,7 @@ struct SettingsView: View {
                 Button("Reset offset") { lyricsOffsetMs = 0 }
                     .font(.caption.weight(.semibold))
             }
-            Text("Fetches word/syllable-timed lyrics from lrc.red (with line-synced and plain lyrics from LRCLIB as fallback). Use “Lyrics Sync” in the player's ⋯ menu or the offset above to fine-tune timing, or “Search Lyrics” to pick a different match.")
+            Text("Fetches lyrics from a ranked chain of sources: Better Lyrics, Unison, BiniLyrics, Better Lyrics Portato, Musixmatch, lrc.red, LRCLib and Better Lyrics Legato. Use “Lyrics Sync” in the player's ⋯ menu or the offset above to fine-tune timing, or “Search Lyrics” to pick a different match.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

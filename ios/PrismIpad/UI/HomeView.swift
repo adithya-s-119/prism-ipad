@@ -22,7 +22,7 @@ struct HomeView: View {
                             Text(errorText)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
-                            Button("Retry") { Task { await load() } }
+                            Button("Retry") { Task { await load(force: true) } }
                                 .glassButtonStyle()
                         }
                         .frame(maxWidth: .infinity)
@@ -43,7 +43,7 @@ struct HomeView: View {
             .navigationDestination(for: CollectionRoute.self) { route in
                 CollectionView(browseId: route.browseId, fallbackTitle: route.title, params: route.params)
             }
-            .refreshable { await load() }
+            .refreshable { await load(force: true) }
             .task { await load() }
         }
     }
@@ -80,15 +80,20 @@ struct HomeView: View {
         return Array(model.library.snapshot.history.prefix(20))
     }
 
-    private func load() async {
+    @MainActor
+    private func load(force: Bool = false) async {
         isLoading = true
         errorText = nil
-        do {
-            feed = try await model.client.home()
-        } catch {
+        let remoteTask = Task { try? await model.client.home() }
+        let local = await model.localHomeSections(refresh: force)
+        let remote = await remoteTask.value
+        let sections = model.assembleHomeSections(local: local, remote: remote)
+        if sections.isEmpty && remote == nil {
             if feed == nil {
                 errorText = "Couldn't load Home. Check your connection and try again."
             }
+        } else {
+            feed = HomeFeed(sections: sections)
         }
         isLoading = false
     }

@@ -21,6 +21,7 @@ struct PrismNowPlayingWidget: Widget {
             .systemSmall,
             .systemMedium,
             .systemLarge,
+            .systemExtraLarge,
             .accessoryRectangular,
             .accessoryCircular,
             .accessoryInline
@@ -190,7 +191,7 @@ struct WidgetControlButton: View {
             Image(systemName: systemName)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: max(size + 14, 30), height: max(size + 14, 30))
+                .frame(width: max(size + 24, 40), height: max(size + 24, 40))
                 .background(Circle().fill(Color.white.opacity(prominent ? 0.24 : 0.13)))
                 .contentShape(Circle())
         }
@@ -205,10 +206,11 @@ struct WidgetControlsRow: View {
     var playSize: CGFloat = 18
     var sideSize: CGFloat = 13
     var showLike = false
+    var spacing: CGFloat = 8
 
     var body: some View {
         let enabled = snapshot.hasTrack
-        HStack(spacing: 8) {
+        HStack(spacing: spacing) {
             WidgetControlButton(
                 command: "previous",
                 systemName: "backward.fill",
@@ -327,6 +329,8 @@ struct PrismNowPlayingWidgetView: View {
             accessoryRectangular
         case .accessoryInline:
             accessoryInline
+        case .systemExtraLarge:
+            extraLarge
         case .systemMedium:
             medium
         case .systemLarge:
@@ -345,8 +349,8 @@ struct PrismNowPlayingWidgetView: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 38, height: 38)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .frame(width: 42, height: 42)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                 }
                 VStack(alignment: .leading, spacing: 1) {
@@ -364,7 +368,7 @@ struct PrismNowPlayingWidgetView: View {
             Spacer(minLength: 0)
             if let snapshot, snapshot.hasTrack {
                 WidgetProgressView(snapshot: snapshot)
-                WidgetControlsRow(snapshot: snapshot, playSize: 14, sideSize: 10)
+                WidgetControlsRow(snapshot: snapshot, playSize: 16, sideSize: 11, spacing: 6)
             } else {
                 Text("Open Prism to start listening.")
                     .font(.caption2)
@@ -376,14 +380,14 @@ struct PrismNowPlayingWidgetView: View {
     }
 
     private var medium: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 10) {
             cover(size: 108, cornerRadius: 16)
             VStack(alignment: .leading, spacing: 6) {
                 songTitleBlock(alignment: .leading)
                 Spacer(minLength: 0)
                 if let snapshot, snapshot.hasTrack {
                     WidgetProgressWithTimes(snapshot: snapshot)
-                    WidgetControlsRow(snapshot: snapshot, playSize: 17, sideSize: 12, showLike: true)
+                    WidgetControlsRow(snapshot: snapshot, playSize: 17, sideSize: 12, showLike: true, spacing: 4)
                 } else {
                     Text("Open Prism to start listening.")
                         .font(.caption)
@@ -397,16 +401,16 @@ struct PrismNowPlayingWidgetView: View {
 
     private var large: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 14) {
-                cover(size: 128, cornerRadius: 18)
-                songTitleBlock(alignment: .leading, titleFont: .title3, subtitleFont: .subheadline)
+            HStack(alignment: .center, spacing: 16) {
+                cover(size: 156, cornerRadius: 20)
+                songTitleBlock(alignment: .leading, titleFont: .title2, subtitleFont: .headline)
             }
             if let snapshot, snapshot.hasTrack {
                 WidgetProgressWithTimes(snapshot: snapshot)
                 Spacer(minLength: 0)
                 HStack {
                     Spacer()
-                    WidgetControlsRow(snapshot: snapshot, playSize: 24, sideSize: 17, showLike: true)
+                    WidgetControlsRow(snapshot: snapshot, playSize: 28, sideSize: 19, showLike: true, spacing: 12)
                     Spacer()
                 }
             } else {
@@ -419,6 +423,26 @@ struct PrismNowPlayingWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var extraLarge: some View {
+        HStack(alignment: .center, spacing: 24) {
+            cover(size: 220, cornerRadius: 24)
+            VStack(alignment: .leading, spacing: 12) {
+                songTitleBlock(alignment: .leading, titleFont: .title, subtitleFont: .headline)
+                Spacer(minLength: 0)
+                if let snapshot, snapshot.hasTrack {
+                    WidgetProgressWithTimes(snapshot: snapshot)
+                    WidgetControlsRow(snapshot: snapshot, playSize: 34, sideSize: 23, showLike: true, spacing: 14)
+                } else {
+                    Text("Open Prism to start listening.")
+                        .font(.headline)
+                        .foregroundStyle(.white.opacity(0.78))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder

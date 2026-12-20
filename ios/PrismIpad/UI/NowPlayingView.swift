@@ -33,10 +33,13 @@ struct NowPlayingView: View {
                         topBar
                         HStack(alignment: .center, spacing: 28) {
                             leftColumn(track: track, size: proxy.size)
-                            rightColumn(track: track)
+                            if model.player.lyricsEnabled {
+                                rightColumn(track: track)
+                            }
                         }
                         .padding(.horizontal, 28)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .animation(.easeInOut(duration: 0.25), value: model.player.lyricsEnabled)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 } else {
@@ -479,13 +482,13 @@ struct NowPlayingView: View {
     private var utilityRow: some View {
         HStack(spacing: 8) {
             Button {
-                showLyricsSearch = true
+                model.player.setLyricsEnabled(!model.player.lyricsEnabled)
             } label: {
-                Label("Lyrics", systemImage: "quote.bubble")
+                Label("Lyrics", systemImage: model.player.lyricsEnabled ? "quote.bubble.fill" : "quote.bubble")
                     .font(.caption.weight(.semibold))
             }
             .glassButtonStyle()
-            .accessibilityLabel("Search Lyrics")
+            .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
 
             Spacer(minLength: 4)
 

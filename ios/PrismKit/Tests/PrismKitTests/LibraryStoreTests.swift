@@ -202,4 +202,36 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(store.snapshot.playlists.isEmpty)
         XCTAssertTrue(store.snapshot.history.isEmpty)
     }
+
+    func testHomeHighlightsUsePlayTimestamps() {
+        let store = LibraryStore(fileURL: tempFileURL())
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = Track(videoId: "a", title: "A", artist: "Artist One")
+        let b = Track(videoId: "b", title: "B", artist: "Artist Two")
+        let c = Track(videoId: "c", title: "C", artist: "Artist Three")
+        let old = Track(videoId: "old", title: "Old", artist: "Artist Four")
+        let recent = Track(videoId: "recent", title: "Recent", artist: "Artist Five")
+
+        store.recordPlay(a, at: now.addingTimeInterval(-5 * 86400))
+        store.recordPlay(a, at: now.addingTimeInterval(-4 * 86400))
+        store.recordPlay(a, at: now.addingTimeInterval(-3 * 86400))
+        store.recordPlay(b, at: now.addingTimeInterval(-6 * 86400))
+        store.recordPlay(b, at: now.addingTimeInterval(-2 * 86400))
+        store.recordPlay(c, at: now.addingTimeInterval(-1 * 86400))
+        store.recordPlay(old, at: now.addingTimeInterval(-70 * 86400))
+        store.recordPlay(old, at: now.addingTimeInterval(-65 * 86400))
+        store.recordPlay(recent, at: now.addingTimeInterval(-3600))
+
+        XCTAssertEqual(store.onRepeat(limit: 2, now: now).map(\.videoId), ["a", "b"])
+        XCTAssertEqual(store.repeatRewind(limit: 5, now: now).map(\.videoId), ["old"])
+
+        store.toggleLike(c)
+        store.toggleLike(recent)
+        store.toggleLike(old)
+        let forgotten = store.forgottenFavourites(limit: 10, now: now)
+        XCTAssertTrue(forgotten.contains { $0.videoId == "old" })
+        XCTAssertFalse(forgotten.contains { $0.videoId == "recent" })
+        XCTAssertFalse(forgotten.contains { $0.videoId == "c" })
+        XCTAssertEqual(store.listenAgain(limit: 2).map(\.videoId), ["recent", "old"])
+    }
 }

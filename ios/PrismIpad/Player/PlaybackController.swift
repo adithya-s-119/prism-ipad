@@ -313,6 +313,10 @@ final class PlaybackController {
     }
 
     func chooseLyrics(_ result: LyricsSearchResult) {
+        if !lyricsEnabled {
+            lyricsEnabled = true
+            UserDefaults.standard.set(true, forKey: "lyricsEnabled")
+        }
         manualLyricsTrackId = currentTrack?.videoId
         lyricsTask?.cancel()
         isLoadingLyrics = false
@@ -320,8 +324,10 @@ final class PlaybackController {
     }
 
     func setLyricsEnabled(_ enabled: Bool) {
+        let changed = lyricsEnabled != enabled
         lyricsEnabled = enabled
-        guard let track = currentTrack else { return }
+        UserDefaults.standard.set(enabled, forKey: "lyricsEnabled")
+        guard changed, let track = currentTrack else { return }
         if enabled {
             loadLyricsIfNeeded(for: track)
         } else {

@@ -259,19 +259,26 @@ public enum LRCParser {
 
 public enum TTMLParser {
     public static func parse(_ xml: String, source: String? = nil) -> Lyrics {
-        guard let data = xml.data(using: .utf8) else { return Lyrics() }
+        parseDocument(xml, source: source).lyrics
+    }
+
+    /// Parses TTML and also returns the body duration (`dur`), used to reject lyrics from a
+    /// different edition/version of a track.
+    public static func parseDocument(_ xml: String, source: String? = nil) -> (lyrics: Lyrics, duration: TimeInterval?) {
+        guard let data = xml.data(using: .utf8) else { return (Lyrics(), nil) }
         let delegate = Delegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         parser.shouldProcessNamespaces = false
         parser.shouldResolveExternalEntities = false
         _ = parser.parse()
+        let duration = delegate.bodyDuration
         let sorted = delegate.finishedLines.enumerated().sorted { lhs, rhs in
             if lhs.element.time != rhs.element.time { return lhs.element.time < rhs.element.time }
             return lhs.offset < rhs.offset
         }.map { $0.element }.filter { !$0.text.isEmpty }
-        guard !sorted.isEmpty, hasPlausibleTiming(sorted) else { return Lyrics() }
-        return Lyrics(synced: sorted, plain: nil, source: source)
+        guard !sorted.isEmpty, hasPlausibleTiming(sorted) else { return (Lyrics(), duration) }
+        return (Lyrics(synced: sorted, plain: nil, source: source), duration)
     }
 
     /// Rejects obviously corrupt timing data (for example lrc.red files where every line is
@@ -302,10 +309,17 @@ public enum TTMLParser {
         return true
     }
 
-    /// Parses TTML timing values: `"12.345"`, `"0:12.345"`, `"1:02.500"`, `"00:01:02.5"`.
+    /// Parses TTML timing values: `"12.345"`, `"0:12.345"`, `"1:02.500"`, `"00:01:02.5"`,
+    /// plus `"1234ms"` and `"12.5s"` forms used by some providers.
     public static func parseTime(_ raw: String) -> TimeInterval? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasSuffix("ms") {
+            return Double(String(trimmed.dropLast(2))).map { $0 / 1000.0 }
+        }
+        if trimmed.hasSuffix("s") {
+            return Double(String(trimmed.dropLast(1)))
+        }
         let parts = trimmed.replacingOccurrences(of: ",", with: ".")
             .split(separator: ":", omittingEmptySubsequences: false)
             .map(String.init)
@@ -354,6 +368,7 @@ public enum TTMLParser {
         private var spanStack: [SpanState] = []
         private var lineStack: [LineState] = []
         private var inBody = false
+        private(set) var bodyDuration: TimeInterval?
         private(set) var finishedLines: [LyricLine] = []
 
         private func localName(_ name: String) -> String {
@@ -372,8 +387,11 @@ public enum TTMLParser {
             (attribute("role", in: attributes) ?? "").lowercased()
         }
 
-        private func isBackgroundRole(_ value: String) -> Bool {
-            value.contains("bg") || value.contains("background")
+        private func isSkippedRole(_ value: String) -> Bool {
+            value.contains("bg")
+                || value.contains("background")
+                || value.contains("translation")
+                || value.contains("roman")
         }
 
         private func appendText(_ string: String) {
@@ -412,11 +430,15 @@ public enum TTMLParser {
             switch name {
             case "body":
                 inBody = true
+                if let raw = attribute("dur", in: attributeDict),
+                   let value = TTMLParser.parseTime(raw) {
+                    bodyDuration = value
+                }
             case "p":
                 guard inBody else { return }
                 let start = TTMLParser.parseTime(attribute("begin", in: attributeDict) ?? "") ?? 0
                 let end = TTMLParser.parseTime(attribute("end", in: attributeDict) ?? "") ?? start
-                let bg = isBackgroundRole(role(in: attributeDict))
+                let bg = isSkippedRole(role(in: attributeDict))
                 lineStack.append(
                     LineState(start: max(0, start), end: max(start, end), isBackground: bg)
                 )
@@ -424,7 +446,7 @@ public enum TTMLParser {
                 guard !lineStack.isEmpty else { return }
                 let start = TTMLParser.parseTime(attribute("begin", in: attributeDict) ?? "")
                 let end = TTMLParser.parseTime(attribute("end", in: attributeDict) ?? "")
-                let bg = isBackgroundRole(role(in: attributeDict))
+                let bg = isSkippedRole(role(in: attributeDict))
                     || spanStack.contains { $0.isBackground }
                     || lineStack[lineStack.count - 1].isBackground
                 spanStack.append(SpanState(start: start, end: end, isBackground: bg))
@@ -695,6 +717,7 @@ public final class LyricsClient: Sendable {
     private let session: URLSession
     private let baseURL: URL
     private let lrcRedBaseURL: URL
+    private let rankedSources: RankedLyricsSources
 
     public init(
         session: URLSession = .shared,
@@ -704,24 +727,20 @@ public final class LyricsClient: Sendable {
         self.session = session
         self.baseURL = baseURL
         self.lrcRedBaseURL = lrcRedBaseURL
+        self.rankedSources = RankedLyricsSources(
+            session: session,
+            lrclibBaseURL: baseURL,
+            lrcRedBaseURL: lrcRedBaseURL
+        )
     }
 
-    /// Finds lyrics for a track. lrc.red (word/syllable or line-timed TTML) and LRCLIB
-    /// (line-synced LRC or plain lyrics) are queried together; timed parts (lrc.red) win,
-    /// otherwise the closest synced match is used, falling back to plain lyrics.
+    /// Finds lyrics for a track using the ranked provider chain ported from Stanza:
+    /// Better Lyrics (syllable), Unison (syllable), BiniLyrics (syllable), Unison (word),
+    /// Better Lyrics Portato (word), Musixmatch (word), lrc.red (word), Better Lyrics (line),
+    /// Unison (line), BiniLyrics (line), LRCLib (line), Better Lyrics Legato (line),
+    /// Musixmatch (line), lrc.red (line), Unison (plain), LRCLib (plain).
     public func lyrics(for track: Track) async throws -> Lyrics? {
-        let title = TrackQuery.cleanTitle(track.title)
-        async let richTask = fetchLRCred(title: title, artist: track.artist, duration: track.durationSeconds)
-        async let standardTask = fetchLRCLIB(track: track, title: title)
-        let rich = await richTask
-        let standard = await standardTask
-        if let rich {
-            if let standard, standard.hasTimedParts, !rich.hasTimedParts {
-                return standard
-            }
-            return rich
-        }
-        return standard
+        await rankedSources.lyrics(for: track)
     }
 
     // MARK: - lrc.red (free, TTML word/syllable/line timing)
