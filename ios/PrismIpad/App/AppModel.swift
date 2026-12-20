@@ -218,6 +218,8 @@ final class AppModel {
     /// and reloads the widget timelines.
     func syncWidget() {
         let now = Date().timeIntervalSince1970
+        let widgetShape = UserDefaults.standard.string(forKey: "widgetShape")
+        let widgetLayout = UserDefaults.standard.string(forKey: "widgetLayout")
         guard let track = player.currentTrack else {
             let idle = PrismNowPlayingSnapshot(
                 trackId: nil,
@@ -231,7 +233,9 @@ final class AppModel {
                 canGoPrevious: false,
                 canGoNext: false,
                 isLiked: false,
-                artworkFile: nil
+                artworkFile: nil,
+                widgetShape: widgetShape,
+                widgetLayout: widgetLayout
             )
             PrismWidgetStore.write(snapshot: idle)
             WidgetCenter.shared.reloadAllTimelines()
@@ -260,7 +264,9 @@ final class AppModel {
             artworkFile: artworkFile,
             palettePrimaryARGB: palette?.primary.argb,
             paletteSecondaryARGB: palette?.secondary.argb,
-            paletteAverageARGB: palette?.average.argb
+            paletteAverageARGB: palette?.average.argb,
+            widgetShape: widgetShape,
+            widgetLayout: widgetLayout
         )
         PrismWidgetStore.write(snapshot: snapshot)
         WidgetCenter.shared.reloadAllTimelines()

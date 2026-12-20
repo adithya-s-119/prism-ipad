@@ -125,6 +125,40 @@ private extension WidgetFamily {
     }
 }
 
+extension PrismWidgetShape {
+    func artworkShape(size: CGFloat) -> AnyShape {
+        switch self {
+        case .rounded:
+            return AnyShape(RoundedRectangle(cornerRadius: max(size * 0.16, 8), style: .continuous))
+        case .circle:
+            return AnyShape(Circle())
+        case .square:
+            return AnyShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        case .pill:
+            return AnyShape(RoundedRectangle(cornerRadius: size * 0.32, style: .continuous))
+        }
+    }
+
+    func controlShape() -> AnyShape {
+        switch self {
+        case .circle, .rounded:
+            return AnyShape(Circle())
+        case .square:
+            return AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case .pill:
+            return AnyShape(Capsule())
+        }
+    }
+
+    func controlSize(for iconSize: CGFloat) -> CGSize {
+        if self == .pill {
+            return CGSize(width: max(iconSize + 26, 42), height: max(iconSize + 16, 34))
+        }
+        let side = max(iconSize + 24, 40)
+        return CGSize(width: side, height: side)
+    }
+}
+
 // MARK: - Dynamic background
 
 struct WidgetDynamicBackground: View {
@@ -176,6 +210,44 @@ struct WidgetDynamicBackground: View {
     }
 }
 
+struct WidgetArtworkBackground: View {
+    let snapshot: PrismNowPlayingSnapshot?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                if let image = snapshot?.artworkImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: [
+                            snapshot?.primaryColor ?? Color(red: 0.49, green: 0.36, blue: 1.0),
+                            snapshot?.secondaryColor ?? Color(red: 0.91, green: 0.44, blue: 0.65)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.16),
+                        Color.black.opacity(0.42),
+                        Color.black.opacity(0.82)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+        }
+    }
+}
+
 // MARK: - Controls
 
 struct WidgetControlButton: View {
@@ -184,16 +256,19 @@ struct WidgetControlButton: View {
     let size: CGFloat
     let tint: Color
     var prominent = false
+    var shape: PrismWidgetShape = .rounded
     let enabled: Bool
 
     var body: some View {
+        let controlShape = shape.controlShape()
+        let frame = shape.controlSize(for: size)
         Button(intent: PrismPlaybackIntent(command: command)) {
             Image(systemName: systemName)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(tint)
-                .frame(width: max(size + 24, 40), height: max(size + 24, 40))
-                .background(Circle().fill(Color.white.opacity(prominent ? 0.24 : 0.13)))
-                .contentShape(Circle())
+                .frame(width: frame.width, height: frame.height)
+                .background(controlShape.fill(Color.white.opacity(prominent ? 0.24 : 0.13)))
+                .contentShape(controlShape)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -207,6 +282,7 @@ struct WidgetControlsRow: View {
     var sideSize: CGFloat = 13
     var showLike = false
     var spacing: CGFloat = 8
+    var shape: PrismWidgetShape = .rounded
 
     var body: some View {
         let enabled = snapshot.hasTrack
@@ -216,6 +292,7 @@ struct WidgetControlsRow: View {
                 systemName: "backward.fill",
                 size: sideSize,
                 tint: .white,
+                shape: shape,
                 enabled: enabled
             )
             WidgetControlButton(
@@ -224,6 +301,7 @@ struct WidgetControlsRow: View {
                 size: playSize,
                 tint: .white,
                 prominent: true,
+                shape: shape,
                 enabled: enabled
             )
             WidgetControlButton(
@@ -231,6 +309,7 @@ struct WidgetControlsRow: View {
                 systemName: "forward.fill",
                 size: sideSize,
                 tint: .white,
+                shape: shape,
                 enabled: enabled
             )
             if showLike {
@@ -239,6 +318,7 @@ struct WidgetControlsRow: View {
                     systemName: snapshot.isLiked ? "heart.fill" : "heart",
                     size: sideSize,
                     tint: snapshot.isLiked ? Color(red: 1.0, green: 0.42, blue: 0.62) : .white,
+                    shape: shape,
                     enabled: enabled
                 )
             }
@@ -307,6 +387,8 @@ struct PrismNowPlayingWidgetView: View {
 
     private var snapshot: PrismNowPlayingSnapshot? { entry.snapshot }
     private var hasTrack: Bool { snapshot?.hasTrack == true }
+    private var layout: PrismWidgetLayout { snapshot?.resolvedWidgetLayout ?? .full }
+    private var shape: PrismWidgetShape { snapshot?.resolvedWidgetShape ?? .rounded }
 
     var body: some View {
         content
@@ -314,6 +396,8 @@ struct PrismNowPlayingWidgetView: View {
             .containerBackground(for: .widget) {
                 if family.isAccessory {
                     Color.clear
+                } else if layout == .artwork {
+                    WidgetArtworkBackground(snapshot: snapshot)
                 } else {
                     WidgetDynamicBackground(snapshot: snapshot)
                 }
@@ -343,116 +427,220 @@ struct PrismNowPlayingWidgetView: View {
     // MARK: Home Screen widgets
 
     private var small: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top, spacing: 8) {
-                if let image = snapshot?.artworkImage {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 42, height: 42)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let compact = layout == .compact
+            let artwork = layout == .artwork
+            let coverSize = min(max(min(w, h) * (compact ? 0.38 : 0.32), 38), compact ? 58 : 50)
+            let play = min(max(w * (compact ? 0.125 : 0.105), 16), compact ? 24 : 20)
+            let side = min(max(w * (compact ? 0.09 : 0.078), 11), compact ? 17 : 15)
+            VStack(alignment: .leading, spacing: compact ? 4 : 5) {
+                if !artwork {
+                    HStack(alignment: .top, spacing: 8) {
+                        cover(size: coverSize)
+                        VStack(alignment: .leading, spacing: 1) {
+                            titleText(font: .subheadline.weight(.bold))
+                            if !compact {
+                                subtitleText(font: .caption2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(hasTrack ? (snapshot?.title ?? "") : "Nothing playing")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(hasTrack ? (snapshot?.artist ?? "") : "Tap to open Prism")
+                Spacer(minLength: 0)
+                if let snapshot, snapshot.hasTrack {
+                    if artwork {
+                        VStack(alignment: .leading, spacing: 1) {
+                            titleText(font: compact ? .subheadline.weight(.bold) : .headline.weight(.bold))
+                            if !compact {
+                                subtitleText(font: .caption2)
+                            }
+                        }
+                    }
+                    WidgetProgressView(snapshot: snapshot)
+                    WidgetControlsRow(
+                        snapshot: snapshot,
+                        playSize: play,
+                        sideSize: side,
+                        spacing: compact ? 4 : 6,
+                        shape: shape
+                    )
+                } else {
+                    Text("Open Prism to start listening.")
                         .font(.caption2)
                         .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
-            if let snapshot, snapshot.hasTrack {
-                WidgetProgressView(snapshot: snapshot)
-                WidgetControlsRow(snapshot: snapshot, playSize: 16, sideSize: 11, spacing: 6)
-            } else {
-                Text("Open Prism to start listening.")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(2)
-            }
+            .frame(width: w, height: h, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var medium: some View {
-        HStack(alignment: .center, spacing: 10) {
-            cover(size: 108, cornerRadius: 16)
-            VStack(alignment: .leading, spacing: 6) {
-                songTitleBlock(alignment: .leading)
-                Spacer(minLength: 0)
-                if let snapshot, snapshot.hasTrack {
-                    WidgetProgressWithTimes(snapshot: snapshot)
-                    WidgetControlsRow(snapshot: snapshot, playSize: 17, sideSize: 12, showLike: true, spacing: 4)
-                } else {
-                    Text("Open Prism to start listening.")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.78))
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let compact = layout == .compact
+            let artwork = layout == .artwork
+            let coverSize = min(max(min(h * 0.88, w * 0.34), 84), 120)
+            let play = min(max(w * (compact ? 0.075 : 0.06), 17), compact ? 24 : 21)
+            let side = min(max(w * (compact ? 0.052 : 0.045), 12), compact ? 17 : 15)
+            HStack(alignment: .center, spacing: artwork ? 0 : (compact ? 12 : 10)) {
+                if !artwork {
+                    cover(size: coverSize)
                 }
+                VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+                    songTitleBlock(
+                        alignment: .leading,
+                        showSubtitle: !compact,
+                        titleFont: compact ? .title3 : .headline,
+                        subtitleFont: .subheadline
+                    )
+                    Spacer(minLength: 0)
+                    if let snapshot, snapshot.hasTrack {
+                        if compact {
+                            WidgetProgressView(snapshot: snapshot)
+                        } else {
+                            WidgetProgressWithTimes(snapshot: snapshot)
+                        }
+                        WidgetControlsRow(
+                            snapshot: snapshot,
+                            playSize: play,
+                            sideSize: side,
+                            showLike: true,
+                            spacing: compact ? 6 : 4,
+                            shape: shape
+                        )
+                    } else {
+                        Text("Open Prism to start listening.")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.78))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(width: w, height: h)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var large: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 16) {
-                cover(size: 156, cornerRadius: 20)
-                songTitleBlock(alignment: .leading, titleFont: .title2, subtitleFont: .headline)
-            }
-            if let snapshot, snapshot.hasTrack {
-                WidgetProgressWithTimes(snapshot: snapshot)
-                Spacer(minLength: 0)
-                HStack {
-                    Spacer()
-                    WidgetControlsRow(snapshot: snapshot, playSize: 28, sideSize: 19, showLike: true, spacing: 12)
-                    Spacer()
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let compact = layout == .compact
+            let artwork = layout == .artwork
+            let coverSize = min(max(min(w * 0.56, h * 0.50), 110), 188)
+            let play = min(max(w * (compact ? 0.11 : 0.095), 26), compact ? 38 : 34)
+            let side = min(max(w * (compact ? 0.075 : 0.065), 18), compact ? 27 : 24)
+            VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+                if artwork {
+                    Spacer(minLength: 0)
+                    songTitleBlock(
+                        alignment: .leading,
+                        showSubtitle: true,
+                        titleFont: .title2,
+                        subtitleFont: .headline
+                    )
+                } else {
+                    HStack(alignment: .center, spacing: 16) {
+                        cover(size: coverSize)
+                        songTitleBlock(
+                            alignment: .leading,
+                            showSubtitle: !compact,
+                            titleFont: .title2,
+                            subtitleFont: .headline
+                        )
+                    }
                 }
-            } else {
-                Spacer(minLength: 0)
-                Text("Open Prism to start listening.")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                Spacer(minLength: 0)
+                if let snapshot, snapshot.hasTrack {
+                    if compact {
+                        WidgetProgressView(snapshot: snapshot)
+                    } else {
+                        WidgetProgressWithTimes(snapshot: snapshot)
+                    }
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer()
+                        WidgetControlsRow(
+                            snapshot: snapshot,
+                            playSize: play,
+                            sideSize: side,
+                            showLike: true,
+                            spacing: compact ? 14 : 12,
+                            shape: shape
+                        )
+                        Spacer()
+                    }
+                } else {
+                    Spacer(minLength: 0)
+                    Text("Open Prism to start listening.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    Spacer(minLength: 0)
+                }
             }
+            .frame(width: w, height: h, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var extraLarge: some View {
-        HStack(alignment: .center, spacing: 24) {
-            cover(size: 220, cornerRadius: 24)
-            VStack(alignment: .leading, spacing: 12) {
-                songTitleBlock(alignment: .leading, titleFont: .title, subtitleFont: .headline)
-                Spacer(minLength: 0)
-                if let snapshot, snapshot.hasTrack {
-                    WidgetProgressWithTimes(snapshot: snapshot)
-                    WidgetControlsRow(snapshot: snapshot, playSize: 34, sideSize: 23, showLike: true, spacing: 14)
-                } else {
-                    Text("Open Prism to start listening.")
-                        .font(.headline)
-                        .foregroundStyle(.white.opacity(0.78))
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let compact = layout == .compact
+            let artwork = layout == .artwork
+            let coverSize = min(max(min(w * 0.36, h * 0.78), 160), 250)
+            let play = min(max(w * 0.055, 32), compact ? 46 : 42)
+            let side = min(max(w * 0.04, 23), compact ? 34 : 30)
+            HStack(alignment: .center, spacing: artwork ? 0 : 24) {
+                if !artwork {
+                    cover(size: coverSize)
                 }
+                VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+                    songTitleBlock(
+                        alignment: .leading,
+                        showSubtitle: !compact || artwork,
+                        titleFont: artwork ? .largeTitle : .title,
+                        subtitleFont: .headline
+                    )
+                    Spacer(minLength: 0)
+                    if let snapshot, snapshot.hasTrack {
+                        if compact {
+                            WidgetProgressView(snapshot: snapshot)
+                        } else {
+                            WidgetProgressWithTimes(snapshot: snapshot)
+                        }
+                        WidgetControlsRow(
+                            snapshot: snapshot,
+                            playSize: play,
+                            sideSize: side,
+                            showLike: true,
+                            spacing: compact ? 16 : 14,
+                            shape: shape
+                        )
+                    } else {
+                        Text("Open Prism to start listening.")
+                            .font(.headline)
+                            .foregroundStyle(.white.opacity(0.78))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(width: w, height: h)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
-    private func cover(size: CGFloat, cornerRadius: CGFloat) -> some View {
+    private func cover(size: CGFloat) -> some View {
+        let clipShape = shape.artworkShape(size: size)
         if let image = snapshot?.artworkImage {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .clipShape(clipShape)
                 .shadow(color: .black.opacity(0.45), radius: 10, y: 5)
         } else {
             ZStack {
@@ -469,25 +657,37 @@ struct PrismNowPlayingWidgetView: View {
                     .foregroundStyle(.white.opacity(0.9))
             }
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .clipShape(clipShape)
             .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
         }
     }
 
+    private func titleText(font: Font) -> some View {
+        Text(hasTrack ? (snapshot?.title ?? "") : "Nothing playing")
+            .font(font)
+            .foregroundStyle(.white)
+            .lineLimit(2)
+            .minimumScaleFactor(0.82)
+    }
+
+    private func subtitleText(font: Font) -> some View {
+        Text(hasTrack ? subtitleLine : "Tap to open Prism")
+            .font(font)
+            .foregroundStyle(.white.opacity(0.80))
+            .lineLimit(1)
+    }
+
     private func songTitleBlock(
         alignment: HorizontalAlignment,
+        showSubtitle: Bool = true,
         titleFont: Font = .headline,
         subtitleFont: Font = .subheadline
     ) -> some View {
         VStack(alignment: alignment, spacing: 2) {
-            Text(hasTrack ? (snapshot?.title ?? "") : "Nothing playing")
-                .font(titleFont.weight(.bold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-            Text(hasTrack ? subtitleLine : "Tap to open Prism")
-                .font(subtitleFont)
-                .foregroundStyle(.white.opacity(0.80))
-                .lineLimit(1)
+            titleText(font: titleFont.weight(.bold))
+            if showSubtitle {
+                subtitleText(font: subtitleFont)
+            }
         }
         .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .center)
     }

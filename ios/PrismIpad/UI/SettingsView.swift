@@ -19,6 +19,8 @@ struct SettingsView: View {
     @AppStorage("contentLanguage") private var contentLanguage = "en"
     @AppStorage("regionCode") private var regionCode = "US"
     @AppStorage("navigationPosition") private var navigationPosition = "side"
+    @AppStorage("widgetShape") private var widgetShape = PrismWidgetShape.rounded.rawValue
+    @AppStorage("widgetLayout") private var widgetLayout = PrismWidgetLayout.full.rawValue
 
     @State private var cookieInput = ""
     @State private var accountMessage: String?
@@ -56,6 +58,7 @@ struct SettingsView: View {
                 accountCard
                 appearanceCard
                 playbackCard
+                widgetCard
                 lyricsCard
                 languageRegionCard
                 libraryDataCard
@@ -68,6 +71,12 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .onChange(of: lyricsEnabled) { _, enabled in
             model.player.setLyricsEnabled(enabled)
+        }
+        .onChange(of: widgetShape) { _, _ in
+            model.syncWidget()
+        }
+        .onChange(of: widgetLayout) { _, _ in
+            model.syncWidget()
         }
         .sheet(isPresented: $showWebSignIn) {
             WebSignInSheet()
@@ -420,6 +429,36 @@ struct SettingsView: View {
             Toggle("Autoplay radio when the queue ends", isOn: $autoplayEnabled)
             Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume applies to Prism's playback and is remembered. Autoplay adds similar songs from YouTube Music radio when the queue runs out.")
                 .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var widgetCard: some View {
+        card("Widget") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Layout")
+                    .font(.subheadline)
+                Picker("Widget layout", selection: $widgetLayout) {
+                    ForEach(PrismWidgetLayout.allCases) { layout in
+                        Text(layout.title).tag(layout.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Artwork & control shape")
+                    .font(.subheadline)
+                Picker("Widget shape", selection: $widgetShape) {
+                    ForEach(PrismWidgetShape.allCases) { shape in
+                        Text(shape.title).tag(shape.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            Text("Full shows the cover, title, progress with times and controls. Compact keeps larger controls with less text. Artwork uses the cover as a full-bleed background. Shapes apply to the cover art and control buttons. On iPad, add the extra-large widget for the biggest layout.")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
         }
     }

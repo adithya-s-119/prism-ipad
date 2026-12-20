@@ -10,6 +10,42 @@ enum PrismWidgetConfig {
     static let artworkFileName = "now-playing-art.jpg"
 }
 
+/// Selectable artwork/control shapes for the Now Playing widget.
+enum PrismWidgetShape: String, CaseIterable, Identifiable, Sendable {
+    case rounded
+    case circle
+    case square
+    case pill
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rounded: return "Rounded"
+        case .circle: return "Circle"
+        case .square: return "Square"
+        case .pill: return "Pill"
+        }
+    }
+}
+
+/// Selectable widget layouts: full info, controls-first compact, or artwork-first.
+enum PrismWidgetLayout: String, CaseIterable, Identifiable, Sendable {
+    case full
+    case compact
+    case artwork
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .full: return "Full"
+        case .compact: return "Compact"
+        case .artwork: return "Artwork"
+        }
+    }
+}
+
 /// A snapshot of the current playback state, stored as JSON in the shared App Group defaults.
 struct PrismNowPlayingSnapshot: Codable, Equatable, Sendable {
     let trackId: String?
@@ -30,6 +66,9 @@ struct PrismNowPlayingSnapshot: Codable, Equatable, Sendable {
     let palettePrimaryARGB: UInt32?
     let paletteSecondaryARGB: UInt32?
     let paletteAverageARGB: UInt32?
+    /// Widget appearance preferences mirrored from the app settings.
+    let widgetShape: String?
+    let widgetLayout: String?
 
     init(
         trackId: String?,
@@ -46,7 +85,9 @@ struct PrismNowPlayingSnapshot: Codable, Equatable, Sendable {
         artworkFile: String? = nil,
         palettePrimaryARGB: UInt32? = nil,
         paletteSecondaryARGB: UInt32? = nil,
-        paletteAverageARGB: UInt32? = nil
+        paletteAverageARGB: UInt32? = nil,
+        widgetShape: String? = nil,
+        widgetLayout: String? = nil
     ) {
         self.trackId = trackId
         self.title = title
@@ -63,6 +104,16 @@ struct PrismNowPlayingSnapshot: Codable, Equatable, Sendable {
         self.palettePrimaryARGB = palettePrimaryARGB
         self.paletteSecondaryARGB = paletteSecondaryARGB
         self.paletteAverageARGB = paletteAverageARGB
+        self.widgetShape = widgetShape
+        self.widgetLayout = widgetLayout
+    }
+
+    var resolvedWidgetShape: PrismWidgetShape {
+        PrismWidgetShape(rawValue: widgetShape ?? "") ?? .rounded
+    }
+
+    var resolvedWidgetLayout: PrismWidgetLayout {
+        PrismWidgetLayout(rawValue: widgetLayout ?? "") ?? .full
     }
 
     var hasTrack: Bool {
