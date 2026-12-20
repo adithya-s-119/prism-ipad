@@ -1,0 +1,19 @@
+[
+  {
+    "id": 101,
+    "trackName": "Never Gonna Give You Up",
+    "artistName": "Rick Astley",
+    "albumName": "Whenever You Need Somebody",
+    "duration": 213,
+    "syncedLyrics": "[00:01.00]We're no strangers to love\n[00:05.00]You know the rules and so do I"
+  },
+  {
+    "id": 102,
+    "trackName": "Never Gonna Give You Up (Cover)",
+    "artistName": "Some Cover Band",
+    "albumName": null,
+    "duration": 210.5,
+    "syncedLyrics": null,
+    "plainLyrics": "We're no strangers to love"
+  }
+]
