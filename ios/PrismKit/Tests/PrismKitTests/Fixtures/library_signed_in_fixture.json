@@ -1,0 +1,53 @@
+{
+  "contents": {
+    "singleColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "musicCarouselShelfRenderer": {
+                      "header": {
+                        "musicCarouselShelfBasicHeaderRenderer": {
+                          "title": { "runs": [{ "text": "Playlists" }] }
+                        }
+                      },
+                      "contents": [
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": { "runs": [{ "text": "Liked Music" }] },
+                            "subtitle": { "runs": [{ "text": "Auto playlist" }] },
+                            "navigationEndpoint": { "browseEndpoint": { "browseId": "VLLM" } },
+                            "thumbnailRenderer": {
+                              "musicThumbnailRenderer": {
+                                "thumbnail": { "thumbnails": [{ "url": "https://example.com/liked.jpg", "width": 120, "height": 120 }] }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "musicTwoRowItemRenderer": {
+                            "title": { "runs": [{ "text": "Chill Mix" }] },
+                            "subtitle": { "runs": [{ "text": "Prism" }] },
+                            "navigationEndpoint": { "browseEndpoint": { "browseId": "VLPLchill" } },
+                            "thumbnailRenderer": {
+                              "musicThumbnailRenderer": {
+                                "thumbnail": { "thumbnails": [{ "url": "https://example.com/chill.jpg", "width": 120, "height": 120 }] }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
