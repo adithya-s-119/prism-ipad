@@ -72,6 +72,13 @@ final class SearchParsingTests: XCTestCase {
         contents["tabbedSearchResultsRenderer"] = tabbed
         root["contents"] = contents
         let mutated = try JSONSerialization.data(withJSONObject: root)
+        let mutatedText = String(data: mutated, encoding: .utf8) ?? "<non-utf8>"
+        print("MUTATED_BYTES", mutated.count, "PREFIX", String(mutatedText.prefix(300)))
+        let roundTrip = try JSONSerialization.jsonObject(with: mutated) as? [String: Any]
+        print("ROUNDTRIP_KEYS", roundTrip?.keys.sorted() ?? [], "CONTENTS", type(of: roundTrip?["contents"] ?? "nil"))
+        if let c = roundTrip?["contents"] as? [String: Any] {
+            print("CONTENTS_KEYS", c.keys.sorted())
+        }
 
         let results = try InnerTubeParser.parseSearch(mutated)
         XCTAssertEqual(results.songs.count, baseline.songs.count - 1)
