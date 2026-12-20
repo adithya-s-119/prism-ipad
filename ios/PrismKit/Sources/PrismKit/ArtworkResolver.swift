@@ -179,10 +179,10 @@ public final class ArtworkResolver: Sendable {
             let diff: Double
             if let expectedDuration, let hitDuration = hit.duration {
                 diff = abs(hitDuration - expectedDuration)
+                if diff > 20 { continue }
             } else {
                 diff = 30
             }
-            if diff > 20 { continue }
             let score = (t: titleRank, a: artistRank, diff: diff)
             if let current = best {
                 if isBetter(score, than: current.score) {
