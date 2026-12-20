@@ -30,9 +30,10 @@ final class LyricsTests: XCTestCase {
     func testOffset() {
         let negative = LRCParser.parse("[offset:-500]\n[00:02.00]A\n[00:00.10]B")
         XCTAssertEqual(negative.synced.count, 2)
-        XCTAssertEqual(negative.synced[0].time, 1.5, accuracy: 0.0001)
-        XCTAssertEqual(negative.synced[0].text, "A")
-        XCTAssertEqual(negative.synced[1].time, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(negative.synced[0].time, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(negative.synced[0].text, "B")
+        XCTAssertEqual(negative.synced[1].time, 1.5, accuracy: 0.0001)
+        XCTAssertEqual(negative.synced[1].text, "A")
 
         let positive = LRCParser.parse("[00:02.00]C\n[offset:250]")
         XCTAssertEqual(positive.synced.count, 1)
