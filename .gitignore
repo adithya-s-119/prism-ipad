@@ -8,3 +8,9 @@
 *.xcuserstate
 xcuserdata/
 .swiftpm/
+
+# Generated on CI / by XcodeGen
+/ios/PrismIpad/Resources/Info.plist
+/ios/PrismIpad.xcodeproj/
+/ios/build/
+/ios/PrismKit/.build/
