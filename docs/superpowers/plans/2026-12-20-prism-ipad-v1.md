@@ -18,7 +18,7 @@
 - No third-party Swift packages. System frameworks only.
 - **Liquid Glass:** CI builds with the latest stable Xcode on `macos-latest` (Xcode 26+ / iOS 26 SDK). Deployment target stays iOS 17. Every iOS 26-only API (`glassEffect`, `GlassEffectContainer`, `.buttonStyle(.glass)`, `.buttonStyle(.glassProminent)`) is wrapped in `if #available(iOS 26.0, *)` with an `.ultraThinMaterial` / `.bordered` fallback so the app still compiles and runs on iPadOS 17–25.
 - App: bundle id `com.prism.music.ios`, product name `Prism`, display name `Prism`, iPad only (`TARGETED_DEVICE_FAMILY = 2`), deployment target iOS 17.0, Swift 5 language mode, version 1.0.0 (build 1).
-- InnerTube: base URL `https://music.youtube.com/youtubei/v1/`, API key `AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8`, client `WEB_REMIX` (`clientName: "WEB_REMIX"`, `clientVersion: "1.20250101.00.00"`, `hl: "en"`, `gl: "US"`).
+- InnerTube: base URL `https://music.youtube.com/youtubei/v1/`, public YouTube web client API key (see `InnerTubeClient.apiKey`), client `WEB_REMIX` (`clientName: "WEB_REMIX"`, `clientVersion: "1.20250101.00.00"`, `hl: "en"`, `gl: "US"`).
 - Lyrics source: `https://lrclib.net/api` (no auth). No API keys or secrets in the repo.
 - Cookie is stored only in the iOS Keychain and sent only as the `Cookie` header; never log cookie values, stream URLs, or deciphered URLs.
 - `upstream/` (reference clone) stays git-ignored and is never pushed. `LICENSE` is copied from `upstream/Prism/LICENSE` (GPL-3.0).
