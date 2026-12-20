@@ -37,18 +37,19 @@ public struct Queue: Equatable, Sendable {
             currentIndex = 0
             return tracks[0]
         }
-        if repeatMode == .one {
-            return tracks[index]
-        }
         if index + 1 < tracks.count {
             currentIndex = index + 1
             return tracks[index + 1]
         }
-        if repeatMode == .all {
+        switch repeatMode {
+        case .one:
+            return tracks[index]
+        case .all:
             currentIndex = 0
             return tracks[0]
+        case .off:
+            return nil
         }
-        return nil
     }
 
     public mutating func previous() -> Track? {
@@ -57,12 +58,12 @@ public struct Queue: Equatable, Sendable {
             currentIndex = 0
             return tracks[0]
         }
-        if repeatMode == .one {
-            return tracks[index]
-        }
         if index > 0 {
             currentIndex = index - 1
             return tracks[index - 1]
+        }
+        if repeatMode == .one {
+            return tracks[index]
         }
         return nil
     }

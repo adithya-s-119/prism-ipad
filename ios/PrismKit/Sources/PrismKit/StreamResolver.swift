@@ -204,7 +204,12 @@ public final class StreamResolver: @unchecked Sendable {
         return SignatureCipher(url: url, s: s, sp: sp)
     }
 
-    public static func shouldRetry(statusCode: Int, attempts: Int) -> Bool {
-        statusCode == 403 && attempts < 1
+    /// One retry per track on item failure: explicit 403/410 refusals, and any item
+    /// failure whose HTTP status is unknown (AVPlayer surfaces expired/refused streams as
+    /// AVFoundation error codes such as -11800 rather than HTTP 403).
+    public static func shouldRetry(statusCode: Int?, attempts: Int) -> Bool {
+        guard attempts < 1 else { return false }
+        guard let statusCode else { return true }
+        return statusCode == 403 || statusCode == 410
     }
 }

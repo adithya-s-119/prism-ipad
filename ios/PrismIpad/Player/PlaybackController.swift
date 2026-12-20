@@ -29,6 +29,8 @@ final class PlaybackController {
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
     @ObservationIgnored private var manualLyricsTrackId: String?
     @ObservationIgnored private var retryCount = 0
+    @ObservationIgnored private var itemGeneration = 0
+    @ObservationIgnored private var isHandlingFailure = false
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
 
@@ -60,11 +62,29 @@ final class PlaybackController {
         if isPlaying {
             player.pause()
             isPlaying = false
+            updateNowPlayingInfo()
         } else {
-            activateAudioSession()
-            player.play()
-            isPlaying = true
+            playOrResume()
         }
+    }
+
+    /// Resumes the current item, or re-resolves when there is no usable item (for example
+    /// after an earlier resolve failure or a failed stream) so Play is never a dead button.
+    private func playOrResume() {
+        guard let track = currentTrack else { return }
+        let item = player.currentItem
+        if item == nil || item?.status == .failed {
+            errorMessage = nil
+            retryCount = 0
+            let resumeAt = currentTime > 0 ? currentTime : nil
+            Task { [weak self] in
+                await self?.resolveAndPlay(track: track, resumeAt: resumeAt)
+            }
+            return
+        }
+        activateAudioSession()
+        player.play()
+        isPlaying = true
         updateNowPlayingInfo()
     }
 
@@ -169,6 +189,12 @@ final class PlaybackController {
         errorMessage = nil
         nowPlayingArtworkKey = nil
         nowPlayingArtwork = nil
+        itemGeneration &+= 1
+        itemStatusObservation?.invalidate()
+        if player.currentItem != nil {
+            player.replaceCurrentItem(with: nil)
+        }
+        isPlaying = false
         onTrackStarted?(track)
         updateNowPlayingInfo()
         loadLyricsIfNeeded(for: track)
@@ -181,6 +207,7 @@ final class PlaybackController {
             let stream = try await resolver.resolve(info, quality: currentQuality())
             guard currentTrack?.videoId == track.videoId else { return }
             attachAndPlay(url: stream.url, resumeAt: resumeAt)
+            errorMessage = nil
             if duration <= 0, let infoDuration = info.durationSeconds {
                 duration = TimeInterval(infoDuration)
             }
@@ -194,9 +221,12 @@ final class PlaybackController {
     }
 
     private func attachAndPlay(url: URL, resumeAt: TimeInterval?) {
+        itemGeneration &+= 1
+        let generation = itemGeneration
         let item = AVPlayerItem(url: url)
-        observeStatus(of: item)
+        observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
+        errorMessage = nil
         activateAudioSession()
         if let resumeAt, resumeAt > 0 {
             player.seek(
@@ -212,10 +242,23 @@ final class PlaybackController {
 
     // MARK: - Failure handling
 
-    private func handleFailure(error: Error?, statusCode: Int?) async {
+    private func handleFailure(
+        error: Error?,
+        statusCode: Int?,
+        generation: Int? = nil,
+        item: AVPlayerItem? = nil
+    ) async {
+        // Ignore duplicate/stale failure events: one failure can arrive both through KVO
+        // and AVPlayerItemFailedToPlayToEndTime, and old items can report after a retry.
+        if let generation, generation != itemGeneration { return }
+        if let item, item !== player.currentItem { return }
+        guard !isHandlingFailure else { return }
         guard let track = currentTrack else { return }
+        isHandlingFailure = true
+        defer { isHandlingFailure = false }
+
         let code = statusCode ?? Self.statusCode(from: error)
-        if StreamResolver.shouldRetry(statusCode: code ?? -1, attempts: retryCount) {
+        if StreamResolver.shouldRetry(statusCode: code, attempts: retryCount) {
             retryCount += 1
             let resumeAt = currentTime
             do {
@@ -226,6 +269,7 @@ final class PlaybackController {
                 updateNowPlayingInfo()
                 return
             } catch {
+                guard currentTrack?.videoId == track.videoId else { return }
                 isPlaying = false
                 errorMessage = "Playback stopped: \(error.localizedDescription)"
                 updateNowPlayingInfo()
@@ -238,12 +282,18 @@ final class PlaybackController {
     }
 
     private func handleTrackEnded() async {
-        guard currentTrack != nil, let target = queue.next() else {
+        guard currentTrack != nil else { return }
+        // Repeat-one always restarts the current song on auto-advance, even mid-queue.
+        if queue.repeatMode == .one {
+            restartCurrent()
+            return
+        }
+        guard let target = queue.next() else {
             isPlaying = false
             updateNowPlayingInfo()
             return
         }
-        if queue.repeatMode == .one || target == currentTrack {
+        if target == currentTrack {
             restartCurrent()
             return
         }
@@ -298,20 +348,21 @@ final class PlaybackController {
         ) { [weak self] notification in
             let nsError = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
             let code = nsError?.code
+            let failedItem = notification.object as? AVPlayerItem
             Task { @MainActor [weak self] in
-                await self?.handleFailure(error: nsError, statusCode: code)
+                await self?.handleFailure(error: nsError, statusCode: code, item: failedItem)
             }
         }
     }
 
-    private func observeStatus(of item: AVPlayerItem) {
+    private func observeStatus(of item: AVPlayerItem, generation: Int) {
         itemStatusObservation?.invalidate()
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             let nsError = item.error.map { $0 as NSError }
             let code = nsError?.code
             Task { @MainActor [weak self] in
-                await self?.handleFailure(error: nsError, statusCode: code)
+                await self?.handleFailure(error: nsError, statusCode: code, generation: generation)
             }
         }
     }
@@ -352,10 +403,7 @@ final class PlaybackController {
 
     private func resumeFromRemote() {
         guard currentTrack != nil, !isPlaying else { return }
-        activateAudioSession()
-        player.play()
-        isPlaying = true
-        updateNowPlayingInfo()
+        playOrResume()
     }
 
     private func pauseFromRemote() {
