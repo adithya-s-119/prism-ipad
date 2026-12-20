@@ -20,7 +20,7 @@ struct KaraokeLyricsView: View {
         Self.groupLines(lyrics.synced)
     }
 
-    static func groupLines(_ lines: [LyricLine]) -> [KaraokeLineGroup] {
+    private static func groupLines(_ lines: [LyricLine]) -> [KaraokeLineGroup] {
         var mainIndices = lines.indices.filter { !lines[$0].isBackground }
         if mainIndices.isEmpty {
             mainIndices = Array(lines.indices)
