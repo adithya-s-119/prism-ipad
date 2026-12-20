@@ -8,6 +8,7 @@ struct CollectionRoute: Hashable {
 
 struct CollectionView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     let browseId: String
     var fallbackTitle: String = ""
 
@@ -70,6 +71,17 @@ struct CollectionView: View {
         }
         .navigationTitle(page?.title ?? (fallbackTitle.isEmpty ? "Collection" : fallbackTitle))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .accessibilityLabel("Back")
+            }
+        }
         .task(id: browseId) { await load(force: false) }
     }
 

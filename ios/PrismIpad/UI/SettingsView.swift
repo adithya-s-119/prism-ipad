@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
     @State private var cookieInput = ""
     @State private var accountMessage: String?
 
@@ -12,6 +13,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 accountCard
+                appearanceCard
                 playbackCard
                 aboutCard
             }
@@ -70,6 +72,20 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassSurface(cornerRadius: 20)
+    }
+
+    private var appearanceCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Appearance")
+                .font(.title3.weight(.semibold))
+            Toggle("Liquid Glass", isOn: $liquidGlassEnabled)
+            Text("On: Liquid Glass materials on iPadOS 26+ for the mini player, controls and panels. Off: classic Prism-style solid dark cards.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)

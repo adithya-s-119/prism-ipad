@@ -28,16 +28,31 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 struct PrismBackground: View {
+    @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
+
     var body: some View {
-        LinearGradient(
-            colors: [
-                Color(red: 0.20, green: 0.09, blue: 0.40),
-                Color(red: 0.08, green: 0.04, blue: 0.18),
-                Color.black
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        Group {
+            if liquidGlassEnabled {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.20, green: 0.09, blue: 0.40),
+                        Color(red: 0.08, green: 0.04, blue: 0.18),
+                        Color.black
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.10, green: 0.10, blue: 0.13),
+                        Color(red: 0.05, green: 0.05, blue: 0.07)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
         .ignoresSafeArea()
     }
 }

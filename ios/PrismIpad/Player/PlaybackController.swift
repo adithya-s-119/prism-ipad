@@ -35,6 +35,7 @@ final class PlaybackController {
     @ObservationIgnored private var retryCount = 0
     @ObservationIgnored private var itemGeneration = 0
     @ObservationIgnored private var isHandlingFailure = false
+    @ObservationIgnored private var resourceLoader: StreamResourceLoader?
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
 
@@ -249,8 +250,8 @@ final class PlaybackController {
     private func attachAndPlay(url: URL, resumeAt: TimeInterval?) {
         itemGeneration &+= 1
         let generation = itemGeneration
-        let item = AVPlayerItem(url: url)
-        log.info("attach gen=\(generation, privacy: .public) host=\(url.host ?? "-", privacy: .public) resumeAt=\(resumeAt ?? 0, privacy: .public)")
+        let item = makePlayerItem(for: url)
+        log.info("attach gen=\(generation, privacy: .public) host=\(url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
         errorMessage = nil
@@ -266,6 +267,20 @@ final class PlaybackController {
         player.play()
         isPlaying = true
         log.info("play requested gen=\(generation, privacy: .public)")
+    }
+
+    /// Builds an AVPlayerItem whose media requests are served by `StreamResourceLoader`
+    /// (URLSession with explicit finite byte ranges) instead of AVPlayer's own HTTP stack.
+    private func makePlayerItem(for url: URL) -> AVPlayerItem {
+        guard let proxyURL = StreamResourceLoader.proxyURL(for: url) else {
+            resourceLoader = nil
+            return AVPlayerItem(url: url)
+        }
+        let loader = StreamResourceLoader(realURL: url)
+        resourceLoader = loader
+        let asset = AVURLAsset(url: proxyURL)
+        asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.prism.music.ios.asset-resource"))
+        return AVPlayerItem(asset: asset)
     }
 
     // MARK: - Failure handling
@@ -285,7 +300,7 @@ final class PlaybackController {
         isHandlingFailure = true
         defer { isHandlingFailure = false }
 
-        let code = statusCode ?? Self.statusCode(from: error)
+        let code = Self.httpStatus(from: error) ?? (statusCode.flatMap { $0 > 0 ? $0 : nil }) ?? Self.statusCode(from: error)
         let summary = Self.errorSummary(error)
         let willRetry = StreamResolver.shouldRetry(statusCode: code, attempts: retryCount)
         log.error("failure video=\(track.videoId, privacy: .public) code=\(code ?? -1, privacy: .public) retryCount=\(self.retryCount, privacy: .public) willRetry=\(willRetry ? "yes" : "no", privacy: .public) error=\(summary, privacy: .public)")
@@ -310,8 +325,41 @@ final class PlaybackController {
             }
         }
         isPlaying = false
-        errorMessage = "Playback stopped: \(error?.localizedDescription ?? "the stream was refused")"
+        errorMessage = "Playback stopped: \(Self.failureReason(error: error, code: code))"
         updateNowPlayingInfo()
+    }
+
+    /// Maps AVFoundation/CoreMedia/NSURLError codes to an HTTP-like status when known.
+    private static func httpStatus(from error: Error?) -> Int? {
+        guard let error else { return nil }
+        var current: NSError? = error as NSError
+        var depth = 0
+        while let nsError = current, depth < 6 {
+            if nsError.domain == "CoreMediaErrorDomain" {
+                switch nsError.code {
+                case -12660: return 403
+                case -12661: return 503
+                case -12937: return 401
+                case -12938: return 404
+                case -16840: return 401
+                default: break
+                }
+            }
+            if nsError.domain == NSURLErrorDomain, nsError.code == 403 { return 403 }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+            depth += 1
+        }
+        return nil
+    }
+
+    private static func failureReason(error: Error?, code: Int?) -> String {
+        if code == 403 {
+            return "the stream was refused by the server (403)."
+        }
+        if let error {
+            return error.localizedDescription
+        }
+        return "the stream was refused."
     }
 
     private func handleTrackEnded() async {

@@ -11,7 +11,7 @@ A native SwiftUI iPad client for YouTube Music, ported from [Prism](https://gith
 - **Library on device**: liked songs, local playlists (create, add from any track's menu, swipe to remove, delete), and recently played history, saved as JSON in Application Support.
 - **Optional YouTube Music sign-in**: paste a `Cookie` header from music.youtube.com; it is stored only in the iPad Keychain and loads your YouTube Music liked music and playlists in Library. Everything plays signed out too.
 - **Settings**: account status / sign in / sign out, synced lyrics toggle, audio quality (High = best audio/mp4 ~128 kbps, Normal = smaller stream), about screen.
-- **Liquid Glass** on iPadOS 26: glass mini player pill, glass transport controls grouped in a `GlassEffectContainer`, glass lyrics/queue panel, glass search bar and settings cards over a purple-to-black gradient, with a blurred artwork backdrop in Now Playing. On iPadOS 17–25 the same views fall back to `.ultraThinMaterial` cards. iPad-first layout (side-by-side artwork and controls/lyrics in landscape, stacked in portrait).
+- **Appearance**: classic Prism-style solid dark cards by default, with an optional **Liquid Glass** toggle in Settings (iPadOS 26 glass mini player, transport controls grouped in a `GlassEffectContainer`, glass lyrics/queue panel, glass search bar and settings cards over a purple-to-black gradient, blurred artwork backdrop in Now Playing; `.ultraThinMaterial` fallback on iPadOS 17–25). iPad-first layout.
 - **Not in v1**: downloads/offline storage, Sing (vocal removal), Canvas, Replay/Rewind, on-device mixes, Chromecast, phone↔computer sync, Spotify import, widgets.
 
 ## Install on iPad (no Mac needed)
