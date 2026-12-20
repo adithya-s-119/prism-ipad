@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PrismKit
 import UIKit
+import WidgetKit
 
 @MainActor
 @Observable
@@ -34,6 +35,7 @@ final class AppModel {
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
     @ObservationIgnored private var artworkTrackId: String?
     @ObservationIgnored private var artworkCache: [String: URL] = [:]
+    @ObservationIgnored private var widgetArtworkTrackId: String?
 
     var isSignedIn: Bool { cookies.cookie != nil }
 
@@ -55,8 +57,17 @@ final class AppModel {
 
         let lyricsEnabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
         player.lyricsEnabled = lyricsEnabled
-        player.onTrackStarted = { [weak library] track in
-            library?.recordPlay(track)
+        player.onTrackStarted = { [weak self] track in
+            self?.library.recordPlay(track)
+            self?.loadArtworkAndPalette(for: track)
+        }
+        player.onStateChanged = { [weak self] in
+            self?.syncWidget()
+        }
+        if #available(iOS 17.0, *) {
+            PrismPlaybackIntent.handler = { [weak self] command in
+                self?.handleWidgetCommand(command)
+            }
         }
         Task { [client] in
             await client.warmUp()
@@ -96,11 +107,16 @@ final class AppModel {
         if track != nil, newId == artworkTrackId {
             return
         }
+        if newId != artworkTrackId {
+            artworkPalette = nil
+            widgetArtworkTrackId = nil
+        }
         artworkTrackId = newId
         artworkTask?.cancel()
         guard let track else {
             resolvedArtworkURL = nil
             artworkPalette = nil
+            syncWidget()
             return
         }
         let cachedHighRes = artworkCache[track.videoId]
@@ -124,22 +140,120 @@ final class AppModel {
             guard let artURL = highRes ?? fallbackURL,
                   let image = await Self.loadArtworkImage(artURL) else {
                 self.artworkPalette = nil
+                self.syncWidget()
                 return
             }
             guard !Task.isCancelled, self.player.currentTrack?.videoId == track.videoId else { return }
-            let palette = await Task.detached(priority: .utility) {
-                ArtworkPalette.extract(from: image)
+            let processed = await Task.detached(priority: .utility) {
+                (ArtworkPalette.extract(from: image), Self.widgetArtworkJPEG(from: image))
             }.value
             guard !Task.isCancelled, self.player.currentTrack?.videoId == track.videoId else { return }
-            if let palette {
+            if let data = processed.1,
+               PrismWidgetStore.writeArtwork(data: data, fileName: PrismWidgetConfig.artworkFileName) {
+                self.widgetArtworkTrackId = track.videoId
+            }
+            if let palette = processed.0 {
                 self.artworkPalette = palette
             }
+            self.syncWidget()
         }
     }
 
     nonisolated private static func loadArtworkImage(_ url: URL) async -> UIImage? {
         guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
         return UIImage(data: data)
+    }
+
+    /// Downscales the cover to a compact JPEG for the home-screen widget's background/artwork.
+    nonisolated private static func widgetArtworkJPEG(from image: UIImage, maxDimension: CGFloat = 700) -> Data? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, maxDimension / max(size.width, size.height))
+        let target = CGSize(
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        return resized.jpegData(compressionQuality: 0.82)
+    }
+
+    // MARK: - Home-screen widget
+
+    /// Handles buttons pressed in the Now Playing widget. Called by `PrismPlaybackIntent`
+    /// (an `AudioPlaybackIntent` that iOS runs in the app's process).
+    func handleWidgetCommand(_ command: String) {
+        switch command {
+        case "playPause":
+            player.togglePlayPause()
+        case "next":
+            Task { await player.next() }
+        case "previous":
+            Task { await player.previous() }
+        case "toggleLike":
+            if let track = player.currentTrack {
+                toggleLike(track)
+            }
+        default:
+            break
+        }
+    }
+
+    /// Writes the current playback state, cover colors and cover file to the shared App Group
+    /// and reloads the widget timelines.
+    func syncWidget() {
+        let now = Date().timeIntervalSince1970
+        guard let track = player.currentTrack else {
+            let idle = PrismNowPlayingSnapshot(
+                trackId: nil,
+                title: "",
+                artist: "",
+                album: nil,
+                isPlaying: false,
+                position: 0,
+                duration: 0,
+                updatedAt: now,
+                canGoPrevious: false,
+                canGoNext: false,
+                isLiked: false,
+                artworkFile: nil
+            )
+            PrismWidgetStore.write(snapshot: idle)
+            WidgetCenter.shared.reloadAllTimelines()
+            return
+        }
+        let isLiked = library.snapshot.likedTracks.contains { $0.videoId == track.videoId }
+        let palette = artworkPalette
+        var artworkFile: String?
+        if widgetArtworkTrackId == track.videoId,
+           let url = PrismWidgetStore.artworkURL(fileName: PrismWidgetConfig.artworkFileName),
+           FileManager.default.fileExists(atPath: url.path) {
+            artworkFile = PrismWidgetConfig.artworkFileName
+        }
+        let snapshot = PrismNowPlayingSnapshot(
+            trackId: track.videoId,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            isPlaying: player.isPlaying,
+            position: max(0, player.livePosition),
+            duration: max(player.duration, 0),
+            updatedAt: now,
+            canGoPrevious: true,
+            canGoNext: true,
+            isLiked: isLiked,
+            artworkFile: artworkFile,
+            palettePrimaryARGB: palette?.primary.argb,
+            paletteSecondaryARGB: palette?.secondary.argb,
+            paletteAverageARGB: palette?.average.argb
+        )
+        PrismWidgetStore.write(snapshot: snapshot)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: - Likes
@@ -149,6 +263,7 @@ final class AppModel {
         let liked = library.toggleLike(track)
         library.markYouTubeLike(videoId: track.videoId, liked: liked)
         libraryRevision &+= 1
+        syncWidget()
         if isSignedIn {
             let videoId = track.videoId
             Task { [weak self] in
@@ -159,6 +274,7 @@ final class AppModel {
                     // Keep the account's known state accurate so the next sync reconciles it.
                     self.library.markYouTubeLike(videoId: videoId, liked: !liked)
                     self.libraryRevision &+= 1
+                    self.syncWidget()
                 }
             }
         }

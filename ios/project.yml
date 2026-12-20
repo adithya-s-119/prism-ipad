@@ -12,14 +12,17 @@ targets:
     platform: iOS
     sources:
       - PrismIpad
+      - Shared
     dependencies:
       - package: PrismKit
+      - target: PrismWidget
     info:
       path: PrismIpad/Resources/Info.plist
       properties:
         CFBundleDisplayName: Prism
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        PrismWidgetAppGroupIdentifier: group.com.prism.music.ios
         UIBackgroundModes:
           - audio
         UILaunchScreen: {}
@@ -30,6 +33,10 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: com.prism.music.ios
+            CFBundleURLSchemes:
+              - prism
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.prism.music.ios
@@ -41,10 +48,37 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGN_STYLE: Automatic
+  PrismWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - PrismWidget
+      - Shared
+    info:
+      path: PrismWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Prism
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        PrismWidgetAppGroupIdentifier: group.com.prism.music.ios
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.prism.music.ios.widget
+        PRODUCT_NAME: PrismWidget
+        TARGETED_DEVICE_FAMILY: "2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: "YES"
 schemes:
   PrismIpad:
     build:
       targets:
         PrismIpad: all
+        PrismWidget: all
     archive:
       config: Release

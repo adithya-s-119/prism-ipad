@@ -282,6 +282,11 @@ struct RootView: View {
         .onChange(of: model.player.currentTrack) { _, track in
             model.loadArtworkAndPalette(for: track)
         }
+        .onOpenURL { url in
+            if url.scheme?.lowercased() == "prism", model.player.currentTrack != nil {
+                showNowPlaying = true
+            }
+        }
     }
 
     @ViewBuilder

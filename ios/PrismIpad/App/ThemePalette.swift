@@ -51,6 +51,13 @@ struct RGBColor: Equatable, Hashable, Sendable {
 
     var color: Color { Color(red: r, green: g, blue: b) }
     var uiColor: UIColor { UIColor(red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1) }
+    /// 0xAARRGGBB value for sharing colors with the widget extension.
+    var argb: UInt32 {
+        let rr = UInt32((min(max(r, 0), 1) * 255).rounded()) & 0xFF
+        let gg = UInt32((min(max(g, 0), 1) * 255).rounded()) & 0xFF
+        let bb = UInt32((min(max(b, 0), 1) * 255).rounded()) & 0xFF
+        return 0xFF00_0000 | (rr << 16) | (gg << 8) | bb
+    }
 
     func mixed(with other: RGBColor, amount: Double) -> RGBColor {
         let t = min(max(amount, 0), 1)

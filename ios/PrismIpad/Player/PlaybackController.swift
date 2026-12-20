@@ -23,6 +23,10 @@ final class PlaybackController {
     var errorMessage: String?
     var lyricsEnabled = true
     @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
+    /// Called whenever playback metadata changes (track, play/pause, seek, duration, ...) so the
+    /// home-screen widget can refresh its snapshot.
+    @ObservationIgnored var onStateChanged: (() -> Void)?
+    @ObservationIgnored private var lastNotifiedDuration: TimeInterval = 0
 
     private let client: InnerTubeClient
     private let resolver: StreamResolver
@@ -666,6 +670,10 @@ final class PlaybackController {
                     let itemDuration = item.duration.seconds
                     if itemDuration.isFinite, itemDuration > 0 {
                         self.duration = itemDuration
+                        if abs(self.lastNotifiedDuration - itemDuration) > 0.5 {
+                            self.lastNotifiedDuration = itemDuration
+                            self.onStateChanged?()
+                        }
                     }
                 }
             }
@@ -838,8 +846,10 @@ final class PlaybackController {
     private func updateNowPlayingInfo() {
         guard let track = currentTrack else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            onStateChanged?()
             return
         }
+        lastNotifiedDuration = duration
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
@@ -852,6 +862,7 @@ final class PlaybackController {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         loadArtworkIfNeeded(for: track)
+        onStateChanged?()
     }
 
     private func loadArtworkIfNeeded(for track: Track) {
