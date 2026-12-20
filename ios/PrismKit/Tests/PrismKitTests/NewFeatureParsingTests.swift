@@ -103,11 +103,7 @@ final class NewFeatureParsingTests: XCTestCase {
 
     func testParseAccountInfo() throws {
         let json = """
-        {"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": {"header": {"activeAccountHeaderRenderer": {
-          "accountName": {"runs": [{"text": "Adithya"}]},
-          "email": {"runs": [{"text": "adithya@example.com"}]},
-          "accountPhoto": {"thumbnails": [{"url": "https://example.com/avatar.jpg", "width": 88, "height": 88}]}
-        }}}}}}}]}
+        {"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": {"header": {"activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Adithya"}]}, "email": {"runs": [{"text": "adithya@example.com"}]}, "accountPhoto": {"thumbnails": [{"url": "https://example.com/avatar.jpg", "width": 88, "height": 88}]}}}}}}}]}
         """
         let info = try XCTUnwrap(InnerTubeParser.parseAccountInfo(Data(json.utf8)))
         XCTAssertEqual(info.name, "Adithya")
