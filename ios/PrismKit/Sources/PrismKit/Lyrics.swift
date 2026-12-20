@@ -106,9 +106,17 @@ public enum TrackQuery {
     private static let bracketPattern = #"[\(\[][^\)\]]*[\)\]]"#
     private static let keywordPattern = #"(?i)\b(official|video|audio|lyrics?|hd|4k|mv|visualizer|remaster(?:ed)?)\b"#
 
-    /// Removes bracketed release/video noise such as "(Official Video)" or "[HD]" from a title.
+    /// Removes release/video noise such as "(Official Video)" or "[HD]" from a title, and
+    /// keeps only the song part of YouTube video-style titles ("Song | Movie | Artist | ...").
     public static func cleanTitle(_ title: String) -> String {
-        let original = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalFull = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var original = originalFull
+        if let barIndex = original.firstIndex(of: "|") {
+            let head = original[..<barIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+            if head.count >= 2 {
+                original = String(head)
+            }
+        }
         guard let bracketRegex = try? NSRegularExpression(pattern: bracketPattern),
               let keywordRegex = try? NSRegularExpression(pattern: keywordPattern) else {
             return original
@@ -169,43 +177,36 @@ public final class LyricsClient: Sendable {
         self.baseURL = baseURL
     }
 
-    /// Finds lyrics for a track: exact `/get` first, then a `/search` fallback choosing the
-    /// synced result whose duration is closest (within 3 seconds) to the track.
+    /// Finds lyrics for a track: exact `/get` when album and duration are known, then a
+    /// free-text `/search?q=` (handles video-style titles like "Song | Movie | Artist"), then
+    /// a structured track/artist search. Candidates are ranked by duration and title match.
     public func lyrics(for track: Track) async throws -> Lyrics? {
         let title = TrackQuery.cleanTitle(track.title)
-        var getItems = [
-            URLQueryItem(name: "track_name", value: title),
-            URLQueryItem(name: "artist_name", value: track.artist)
-        ]
-        if let album = track.album, !album.isEmpty {
-            getItems.append(URLQueryItem(name: "album_name", value: album))
-        }
-        if let duration = track.durationSeconds {
-            getItems.append(URLQueryItem(name: "duration", value: String(duration)))
-        }
 
-        if let data = try await fetch(makeURL(path: "get", queryItems: getItems)),
-           let lyrics = Self.parseGetResponse(data) {
-            return lyrics
-        }
-
-        let candidates = try await search(query: title, artist: track.artist)
-        if let target = track.durationSeconds {
-            let nearby = candidates.filter { candidate in
-                guard candidate.synced.isSynced, let duration = candidate.duration else { return false }
-                return abs(duration - Double(target)) <= 3.0
+        if let album = track.album, !album.isEmpty, let duration = track.durationSeconds {
+            let getItems = [
+                URLQueryItem(name: "track_name", value: title),
+                URLQueryItem(name: "artist_name", value: track.artist),
+                URLQueryItem(name: "album_name", value: album),
+                URLQueryItem(name: "duration", value: String(duration))
+            ]
+            if let data = try? await fetch(makeURL(path: "get", queryItems: getItems)),
+               let lyrics = Self.parseGetResponse(data) {
+                return lyrics
             }
-            if let best = nearby.min(by: { lhs, rhs in
-                abs((lhs.duration ?? 0) - Double(target)) < abs((rhs.duration ?? 0) - Double(target))
-            }) {
+        }
+
+        if let queryURL = makeURL(path: "search", queryItems: [URLQueryItem(name: "q", value: title)]),
+           let data = try? await fetch(queryURL) {
+            let candidates = Self.parseSearchResults(data)
+            if let best = Self.pickBest(from: candidates, track: track, cleanedTitle: title) {
                 return best.synced
             }
         }
-        if let synced = candidates.first(where: { $0.synced.isSynced }) {
-            return synced.synced
-        }
-        if let plain = candidates.first(where: { $0.synced.plain != nil }) {
-            return Lyrics(synced: [], plain: plain.synced.plain)
+
+        let structured = (try? await search(query: title, artist: track.artist)) ?? []
+        if let best = Self.pickBest(from: structured, track: track, cleanedTitle: title) {
+            return best.synced
         }
         return nil
     }
@@ -215,10 +216,66 @@ public final class LyricsClient: Sendable {
         if let artist, !artist.isEmpty {
             items.append(URLQueryItem(name: "artist_name", value: artist))
         }
-        guard let data = try await fetch(makeURL(path: "search", queryItems: items)) else {
-            return []
+        if let data = try await fetch(makeURL(path: "search", queryItems: items)) {
+            let results = Self.parseSearchResults(data)
+            if !results.isEmpty {
+                return results
+            }
         }
-        return Self.parseSearchResults(data)
+        if let data = try await fetch(makeURL(path: "search", queryItems: [URLQueryItem(name: "q", value: query)])) {
+            return Self.parseSearchResults(data)
+        }
+        return []
+    }
+
+    // MARK: - Candidate selection
+
+    static func pickBest(
+        from candidates: [LyricsSearchResult],
+        track: Track,
+        cleanedTitle: String? = nil
+    ) -> LyricsSearchResult? {
+        guard !candidates.isEmpty else { return nil }
+        let expectedTitle = (cleanedTitle ?? TrackQuery.cleanTitle(track.title)).lowercased()
+        let synced = candidates.filter { $0.synced.isSynced }
+
+        func normalizedTitle(_ raw: String) -> String {
+            raw.lowercased()
+                .replacingOccurrences(of: #"\s*[\(\[].*?[\)\]]"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func titleMatches(_ candidate: LyricsSearchResult) -> Bool {
+            let name = normalizedTitle(candidate.trackName)
+            guard !name.isEmpty, !expectedTitle.isEmpty else { return false }
+            if name == expectedTitle { return true }
+            guard name.count >= 3, expectedTitle.count >= 3 else { return false }
+            return expectedTitle.hasPrefix(name) || name.hasPrefix(expectedTitle)
+        }
+
+        if let target = track.durationSeconds {
+            let nearby = synced.filter { candidate in
+                guard let duration = candidate.duration else { return false }
+                return abs(duration - Double(target)) <= 5.0
+            }
+            if let best = nearby.min(by: { lhs, rhs in
+                let lm = titleMatches(lhs) ? 0 : 1
+                let rm = titleMatches(rhs) ? 0 : 1
+                if lm != rm { return lm < rm }
+                return abs((lhs.duration ?? 0) - Double(target)) < abs((rhs.duration ?? 0) - Double(target))
+            }) {
+                return best
+            }
+        }
+        if let exactSynced = synced.first(where: titleMatches) {
+            return exactSynced
+        }
+        if let firstSynced = synced.first {
+            return firstSynced
+        }
+        if let exactPlain = candidates.first(where: { titleMatches($0) && $0.synced.plain != nil }) {
+            return exactPlain
+        }
+        return candidates.first(where: { $0.synced.plain != nil })
     }
 
     // MARK: - Pure parsing helpers
@@ -304,7 +361,8 @@ public final class LyricsClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { return nil }
-        if http.statusCode == 404 { return nil }
+        // 404 (and other 4xx like 400 for incomplete /get parameters) mean "no lyrics".
+        if (400..<500).contains(http.statusCode) { return nil }
         guard (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }

@@ -4,6 +4,7 @@ import PrismKit
 struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     enum Mode: String, CaseIterable, Hashable {
         case lyrics = "Lyrics"
@@ -42,7 +43,6 @@ struct NowPlayingView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
-        .preferredColorScheme(.dark)
         .onChange(of: model.player.currentTrack) { _, _ in
             isEditingTime = false
             editingTime = 0
@@ -96,7 +96,9 @@ struct NowPlayingView: View {
             PrismBackground()
             BackdropArtwork(url: model.player.currentTrack?.thumbnailURL)
             LinearGradient(
-                colors: [Color.black.opacity(0.30), Color.black.opacity(0.82)],
+                colors: colorScheme == .dark
+                    ? [Color.black.opacity(0.30), Color.black.opacity(0.82)]
+                    : [Color.white.opacity(0.45), Color.white.opacity(0.86)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -160,7 +162,9 @@ struct NowPlayingView: View {
         .padding(.bottom, 8)
         .background(
             LinearGradient(
-                colors: [Color.black.opacity(0.45), Color.black.opacity(0.0)],
+                colors: colorScheme == .dark
+                    ? [Color.black.opacity(0.45), Color.black.opacity(0.0)]
+                    : [Color.white.opacity(0.6), Color.white.opacity(0.0)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -232,11 +236,45 @@ struct NowPlayingView: View {
             }
 
             seekBar
+            volumeRow
             transportRow
         }
         .padding(18)
         .frame(maxWidth: .infinity)
         .glassSurface(cornerRadius: 28)
+    }
+
+    private var volumeRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                model.player.toggleMute()
+            } label: {
+                Image(systemName: volumeIcon)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.player.volume <= 0.001 ? "Unmute" : "Mute")
+
+            Slider(
+                value: Binding(
+                    get: { model.player.volume },
+                    set: { model.player.setVolume($0) }
+                ),
+                in: 0...1
+            )
+            .accessibilityLabel("Volume")
+        }
+    }
+
+    private var volumeIcon: String {
+        let value = model.player.volume
+        if value <= 0.001 { return "speaker.slash.fill" }
+        if value < 0.34 { return "speaker.wave.1.fill" }
+        if value < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
     }
 
     private var seekBar: some View {

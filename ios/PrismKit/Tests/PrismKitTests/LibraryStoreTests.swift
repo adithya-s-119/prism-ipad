@@ -86,6 +86,24 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.snapshot.playlists.isEmpty)
     }
 
+    func testClearActionsAndPersist() {
+        let fileURL = tempFileURL()
+        let store = LibraryStore(fileURL: fileURL)
+        store.toggleLike(track("v1"))
+        store.recordPlay(track("v1"))
+        store.createPlaylist(named: "Mix")
+        store.clearHistory()
+        store.clearLiked()
+        store.deleteAllPlaylists()
+        XCTAssertTrue(store.snapshot.history.isEmpty)
+        XCTAssertTrue(store.snapshot.likedTracks.isEmpty)
+        XCTAssertTrue(store.snapshot.playlists.isEmpty)
+        let reloaded = LibraryStore(fileURL: fileURL)
+        XCTAssertTrue(reloaded.snapshot.history.isEmpty)
+        XCTAssertTrue(reloaded.snapshot.likedTracks.isEmpty)
+        XCTAssertTrue(reloaded.snapshot.playlists.isEmpty)
+    }
+
     func testCorruptFileLoadsEmpty() throws {
         let fileURL = tempFileURL()
         try FileManager.default.createDirectory(

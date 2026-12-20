@@ -3,6 +3,7 @@ import PrismKit
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("showHomeHistory") private var showHomeHistory = true
     @State private var feed: HomeFeed?
     @State private var isLoading = false
     @State private var errorText: String?
@@ -60,7 +61,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassSurface(cornerRadius: 22)
 
-            let history = historyTracks
+            let history = showHomeHistory ? historyTracks : []
             if !history.isEmpty {
                 Text("Recently played")
                     .font(.title3.weight(.semibold))

@@ -16,6 +16,7 @@ extension View {
 
 private struct SurfaceStyleModifier: ViewModifier {
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
+    @Environment(\.colorScheme) private var colorScheme
     let cornerRadius: CGFloat
 
     @ViewBuilder
@@ -37,12 +38,17 @@ private struct SurfaceStyleModifier: ViewModifier {
         } else {
             content
                 .background(
-                    Color(red: 0.13, green: 0.13, blue: 0.16),
+                    colorScheme == .dark
+                        ? Color(red: 0.13, green: 0.13, blue: 0.16)
+                        : Color.white.opacity(0.94),
                     in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(.white.opacity(0.07), lineWidth: 1)
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.08),
+                            lineWidth: 1
+                        )
                 )
         }
     }

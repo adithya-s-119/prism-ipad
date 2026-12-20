@@ -16,6 +16,8 @@ final class PlaybackController {
     var currentTime: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
     private(set) var lyrics: Lyrics?
+    private(set) var isLoadingLyrics = false
+    private(set) var volume: Float = 1.0
     var errorMessage: String?
     var lyricsEnabled = true
     @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
@@ -36,6 +38,7 @@ final class PlaybackController {
     @ObservationIgnored private var itemGeneration = 0
     @ObservationIgnored private var isHandlingFailure = false
     @ObservationIgnored private var resourceLoader: StreamResourceLoader?
+    @ObservationIgnored private var lastNonZeroVolume: Float = 1.0
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
 
@@ -47,6 +50,15 @@ final class PlaybackController {
         self.client = client
         self.resolver = resolver
         self.lyricsClient = lyricsClient
+        let storedVolume: Float
+        if UserDefaults.standard.object(forKey: "playerVolume") != nil {
+            storedVolume = min(max(Float(UserDefaults.standard.double(forKey: "playerVolume")), 0), 1)
+        } else {
+            storedVolume = 1.0
+        }
+        volume = storedVolume
+        player.volume = storedVolume
+        lastNonZeroVolume = storedVolume > 0.001 ? storedVolume : 1.0
         player.automaticallyWaitsToMinimizeStalling = true
         configureTimeObserver()
         configureTimeControlObserver()
@@ -152,6 +164,30 @@ final class PlaybackController {
         queue.cycleRepeat()
     }
 
+    // MARK: - Volume
+
+    func setVolume(_ value: Float) {
+        let clamped = min(max(value, 0), 1)
+        volume = clamped
+        player.volume = clamped
+        if clamped > 0.001 {
+            lastNonZeroVolume = clamped
+        }
+        UserDefaults.standard.set(Double(clamped), forKey: "playerVolume")
+    }
+
+    func toggleMute() {
+        if volume > 0.001 {
+            lastNonZeroVolume = volume
+            volume = 0
+            player.volume = 0
+            UserDefaults.standard.set(0.0, forKey: "playerVolume")
+        } else {
+            let restored = lastNonZeroVolume > 0.01 ? lastNonZeroVolume : 1.0
+            setVolume(restored)
+        }
+    }
+
     // MARK: - Lyrics
 
     func searchLyrics(query: String, artist: String?) async -> [LyricsSearchResult] {
@@ -161,6 +197,7 @@ final class PlaybackController {
     func chooseLyrics(_ result: LyricsSearchResult) {
         manualLyricsTrackId = currentTrack?.videoId
         lyricsTask?.cancel()
+        isLoadingLyrics = false
         lyrics = result.synced
     }
 
@@ -171,6 +208,7 @@ final class PlaybackController {
             loadLyricsIfNeeded(for: track)
         } else {
             lyricsTask?.cancel()
+            isLoadingLyrics = false
             lyrics = nil
         }
     }
@@ -619,14 +657,17 @@ final class PlaybackController {
         lyricsTask?.cancel()
         guard lyricsEnabled else {
             lyrics = nil
+            isLoadingLyrics = false
             return
         }
+        isLoadingLyrics = true
         lyricsTask = Task { [weak self] in
             guard let self else { return }
             let fetched = try? await self.lyricsClient.lyrics(for: track)
             guard !Task.isCancelled else { return }
             guard self.currentTrack?.videoId == track.videoId else { return }
             guard self.manualLyricsTrackId != track.videoId else { return }
+            self.isLoadingLyrics = false
             self.lyrics = fetched
         }
     }

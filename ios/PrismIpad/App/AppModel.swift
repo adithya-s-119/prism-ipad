@@ -74,4 +74,19 @@ final class AppModel {
     func touchLibrary() {
         libraryRevision &+= 1
     }
+
+    func clearHistory() {
+        library.clearHistory()
+        touchLibrary()
+    }
+
+    func clearLikes() {
+        library.clearLiked()
+        touchLibrary()
+    }
+
+    func clearPlaylists() {
+        library.deleteAllPlaylists()
+        touchLibrary()
+    }
 }

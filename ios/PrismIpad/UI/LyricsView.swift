@@ -98,19 +98,26 @@ struct LyricsView: View {
 
     private var emptyView: some View {
         VStack(spacing: 12) {
-            Image(systemName: "text.quote")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-            Text(model.player.lyricsEnabled ? "No lyrics found" : "Lyrics are turned off in Settings")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if model.player.lyricsEnabled {
-                Button {
-                    showSearch = true
-                } label: {
-                    Label("Search lyrics", systemImage: "magnifyingglass")
+            if model.player.isLoadingLyrics && model.player.lyricsEnabled {
+                ProgressView()
+                Text("Looking for lyrics…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "text.quote")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text(model.player.lyricsEnabled ? "No lyrics found" : "Lyrics are turned off in Settings")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if model.player.lyricsEnabled {
+                    Button {
+                        showSearch = true
+                    } label: {
+                        Label("Search lyrics", systemImage: "magnifyingglass")
+                    }
+                    .glassButtonStyle()
                 }
-                .glassButtonStyle()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

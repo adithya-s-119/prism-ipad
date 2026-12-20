@@ -115,6 +115,24 @@ public final class LibraryStore {
         }
     }
 
+    public func clearHistory() {
+        guard !snapshot.history.isEmpty else { return }
+        snapshot.history = []
+        save()
+    }
+
+    public func clearLiked() {
+        guard !snapshot.likedTracks.isEmpty else { return }
+        snapshot.likedTracks = []
+        save()
+    }
+
+    public func deleteAllPlaylists() {
+        guard !snapshot.playlists.isEmpty else { return }
+        snapshot.playlists = []
+        save()
+    }
+
     // MARK: - Persistence
 
     private func save() {

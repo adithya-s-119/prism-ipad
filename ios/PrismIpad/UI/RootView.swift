@@ -29,24 +29,40 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
 struct PrismBackground: View {
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
             if liquidGlassEnabled {
                 LinearGradient(
-                    colors: [
-                        Color(red: 0.20, green: 0.09, blue: 0.40),
-                        Color(red: 0.08, green: 0.04, blue: 0.18),
-                        Color.black
-                    ],
+                    colors: colorScheme == .dark
+                        ? [
+                            Color(red: 0.20, green: 0.09, blue: 0.40),
+                            Color(red: 0.08, green: 0.04, blue: 0.18),
+                            Color.black
+                        ]
+                        : [
+                            Color(red: 0.86, green: 0.80, blue: 0.98),
+                            Color(red: 0.95, green: 0.90, blue: 0.99),
+                            Color(red: 0.99, green: 0.95, blue: 0.97)
+                        ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-            } else {
+            } else if colorScheme == .dark {
                 LinearGradient(
                     colors: [
                         Color(red: 0.10, green: 0.10, blue: 0.13),
                         Color(red: 0.05, green: 0.05, blue: 0.07)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.96, green: 0.96, blue: 0.98),
+                        Color(red: 0.90, green: 0.91, blue: 0.95)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -59,6 +75,7 @@ struct PrismBackground: View {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
     @State private var selection: SidebarSection? = .home
     @State private var showNowPlaying = false
 
@@ -90,7 +107,7 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(ThemeMode(rawValue: themeMode)?.colorScheme)
     }
 
     @ViewBuilder

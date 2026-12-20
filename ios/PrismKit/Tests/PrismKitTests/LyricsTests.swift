@@ -86,6 +86,72 @@ final class LyricsTests: XCTestCase {
         XCTAssertNil(second.albumName)
     }
 
+    func testCleanTitleStripsPipeMetadata() {
+        XCTAssertEqual(
+            TrackQuery.cleanTitle("Kora Kagaz Tha Yeh Man Mera | Aradhana | Kishore Kumar | Lata Mangeshkar Songs"),
+            "Kora Kagaz Tha Yeh Man Mera"
+        )
+        XCTAssertEqual(TrackQuery.cleanTitle("Song (Official Video) | Movie"), "Song")
+    }
+
+    private func candidate(
+        id: Int,
+        title: String,
+        artist: String = "Artist",
+        duration: TimeInterval?,
+        synced: Lyrics
+    ) -> LyricsSearchResult {
+        LyricsSearchResult(
+            id: id,
+            trackName: title,
+            artistName: artist,
+            albumName: nil,
+            duration: duration,
+            synced: synced
+        )
+    }
+
+    func testPickBestPrefersSyncedNearDuration() {
+        let track = Track(
+            videoId: "v",
+            title: "Kora Kagaz Tha Yeh Man Mera | Aradhana",
+            artist: "Geeta Dutt",
+            durationSeconds: 339
+        )
+        let synced = Lyrics(synced: [LyricLine(time: 1, text: "line")], plain: nil)
+        let plain = Lyrics(synced: [], plain: "plain")
+        let candidates = [
+            candidate(id: 1, title: "Kora Kagaz Tha Yeh Man Mera", duration: 300, synced: synced),
+            candidate(id: 2, title: "Kora Kagaz Tha Yeh Man Mera", duration: 340, synced: synced),
+            candidate(id: 3, title: "Other", duration: 339, synced: plain)
+        ]
+        XCTAssertEqual(LyricsClient.pickBest(from: candidates, track: track)?.id, 2)
+    }
+
+    func testPickBestMatchesTitleWhenDurationUnknown() {
+        let track = Track(
+            videoId: "v",
+            title: "Kora Kagaz Tha Yeh Man Mera | Aradhana",
+            artist: "Geeta Dutt"
+        )
+        let synced = Lyrics(synced: [LyricLine(time: 1, text: "line")], plain: nil)
+        let candidates = [
+            candidate(id: 1, title: "Different Song", duration: 200, synced: synced),
+            candidate(id: 2, title: "Kora Kagaz Tha Yeh Man Mera", duration: 339, synced: synced)
+        ]
+        XCTAssertEqual(LyricsClient.pickBest(from: candidates, track: track)?.id, 2)
+    }
+
+    func testPickBestFallsBackToPlain() {
+        let track = Track(videoId: "v", title: "Song", artist: "Artist")
+        let plain = Lyrics(synced: [], plain: "plain lyrics")
+        let candidates = [candidate(id: 5, title: "Song", duration: 100, synced: plain)]
+        let best = LyricsClient.pickBest(from: candidates, track: track)
+        XCTAssertEqual(best?.id, 5)
+        XCTAssertFalse(best?.synced.isSynced ?? true)
+        XCTAssertNil(LyricsClient.pickBest(from: [], track: track))
+    }
+
     func testLyricsFromPlainAndSynced() {
         let synced = LyricsClient.lyricsFromPlainAndSynced(
             syncedLyrics: "[00:01.00]Hi\n[00:02.00]There",

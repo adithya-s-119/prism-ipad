@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum InnerTubeError: Error, Equatable {
@@ -63,11 +64,63 @@ public actor InnerTubeClient {
 
     private let session: URLSession
     private let cookie: @Sendable () -> String?
+    private let region: @Sendable () -> String
+    private let language: @Sendable () -> String
     private var visitorData: String?
 
-    public init(session: URLSession = .shared, cookie: @escaping @Sendable () -> String? = { nil }) {
+    public init(
+        session: URLSession = .shared,
+        cookie: @escaping @Sendable () -> String? = { nil },
+        region: @escaping @Sendable () -> String = { UserDefaults.standard.string(forKey: "regionCode") ?? "US" },
+        language: @escaping @Sendable () -> String = { UserDefaults.standard.string(forKey: "contentLanguage") ?? "en" }
+    ) {
         self.session = session
         self.cookie = cookie
+        self.region = region
+        self.language = language
+    }
+
+    // MARK: - Auth and locale helpers
+
+    static func cookieValues(from header: String) -> [String: String] {
+        var values: [String: String] = [:]
+        for part in header.split(separator: ";") {
+            let pieces = part.split(separator: "=", maxSplits: 1)
+            guard pieces.count == 2 else { continue }
+            let name = pieces[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = pieces[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, values[name] == nil {
+                values[name] = value
+            }
+        }
+        return values
+    }
+
+    /// Builds the `SAPISIDHASH` Authorization header that YouTube Music's web client sends
+    /// with signed-in InnerTube requests (SHA-1 over timestamp, SAPISID cookie and origin).
+    static func sapisidHash(
+        cookieHeader: String,
+        origin: String = "https://music.youtube.com",
+        timestamp: Int = Int(Date().timeIntervalSince1970)
+    ) -> String? {
+        let values = cookieValues(from: cookieHeader)
+        guard let sapisid = values["SAPISID"] ?? values["__Secure-3PAPISID"], !sapisid.isEmpty else {
+            return nil
+        }
+        let input = "\(timestamp) \(sapisid) \(origin)"
+        let digest = Insecure.SHA1.hash(data: Data(input.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "SAPISIDHASH \(timestamp)_\(hex)"
+    }
+
+    static func normalizedRegion(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return value.count == 2 ? value : "US"
+    }
+
+    static func normalizedLanguage(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? "en" : value
     }
 
     // MARK: - Public API
@@ -172,10 +225,18 @@ public actor InnerTubeClient {
         request.setValue(headerUserAgent, forHTTPHeaderField: "User-Agent")
         if let cookie = cookie(), let normalized = CookieHeader.normalize(cookie) {
             request.setValue(normalized, forHTTPHeaderField: "Cookie")
+            if let auth = Self.sapisidHash(cookieHeader: normalized) {
+                request.setValue(auth, forHTTPHeaderField: "Authorization")
+                request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+                request.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
+            }
         }
 
         var payload = body
-        payload["context"] = ["client": client]
+        var effectiveClient = client
+        effectiveClient["gl"] = Self.normalizedRegion(region())
+        effectiveClient["hl"] = Self.normalizedLanguage(language())
+        payload["context"] = ["client": effectiveClient]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await session.data(for: request)
