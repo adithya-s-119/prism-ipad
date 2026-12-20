@@ -22,7 +22,7 @@ struct NowPlayingView: View {
                 GeometryReader { proxy in
                     let isWide = proxy.size.width >= 900
                     VStack(spacing: 0) {
-                        topBar(track: track)
+                        Color.clear.frame(height: 64)
                         if isWide {
                             HStack(alignment: .top, spacing: 28) {
                                 artworkColumn(
@@ -47,6 +47,10 @@ struct NowPlayingView: View {
                         }
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                }
+                VStack(spacing: 0) {
+                    topBar(track: track)
+                    Spacer(minLength: 0)
                 }
             } else {
                 VStack(spacing: 16) {
@@ -85,24 +89,27 @@ struct NowPlayingView: View {
     // MARK: - Top bar
 
     private func topBar(track: Track) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.headline)
-                    .frame(width: 40, height: 40)
+                Label("Back", systemImage: "chevron.left")
+                    .font(.subheadline.weight(.semibold))
+                    .labelStyle(.titleAndIcon)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
             }
             .glassButtonStyle()
-            .accessibilityLabel("Close")
+            .accessibilityLabel("Back")
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Text("Prism")
+            Text(track.title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Menu {
                 Button {
@@ -129,8 +136,16 @@ struct NowPlayingView: View {
             .accessibilityLabel("Track options")
         }
         .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(.top, 10)
         .padding(.bottom, 8)
+        .background(
+            LinearGradient(
+                colors: [Color.black.opacity(0.45), Color.black.opacity(0.0)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
+        )
     }
 
     private func isLiked(_ track: Track) -> Bool {

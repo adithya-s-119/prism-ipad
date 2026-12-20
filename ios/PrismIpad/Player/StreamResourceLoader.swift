@@ -1,26 +1,24 @@
 import AVFoundation
 import Foundation
+import os
 
-/// Routes AVPlayer's byte-range requests for a googlevideo stream through URLSession.
+/// Routes AVPlayer's byte-range requests for a googlevideo stream through our own
+/// TCP + TLS HTTP/1.1 client (`RangeHTTPClient`).
 ///
-/// AVPlayer/CoreMedia's own HTTP stack gets HTTP 403 from googlevideo (surfaced as
-/// CoreMediaErrorDomain -12660) because googlevideo currently rejects range-less and
-/// open-ended requests. URLSession requests with an explicit finite `Range: bytes=a-b`
-/// header get `206 Partial Content`, so this delegate rewrites the custom-scheme asset
-/// URL back to https and forwards each finite byte range.
+/// googlevideo currently answers HTTP 403 to AVPlayer's own HTTP stack and to
+/// URLSession requests that auto-upgrade to HTTP/3/QUIC, while explicit finite
+/// `Range: bytes=a-b` requests over HTTP/1.1 get `206 Partial Content`. The delegate
+/// rewrites the custom-scheme asset URL back to https and forwards each requested range.
 final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     static let scheme = "prismstream"
 
-    private static let userAgent = "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/604.1"
-
     private let realURL: URL
-    private let session: URLSession
     private let queue = DispatchQueue(label: "com.prism.music.ios.stream-loader")
-    private var tasks: [ObjectIdentifier: URLSessionDataTask] = [:]
+    private let log = Logger(subsystem: "com.prism.music.ios", category: "stream")
+    private var fetches: [ObjectIdentifier: FetchCancelToken] = [:]
 
-    init(realURL: URL, session: URLSession = .shared) {
+    init(realURL: URL) {
         self.realURL = realURL
-        self.session = session
         super.init()
     }
 
@@ -69,61 +67,51 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
             return false
         }
 
-        var request = URLRequest(url: realURL)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 30
-        request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-
+        let url = realURL
         let key = ObjectIdentifier(loadingRequest)
-        let task = session.dataTask(with: request) { [weak self] data, response, error in
-            guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
-            if let error {
-                loadingRequest.finishLoading(with: error)
-                return
-            }
-            guard let http = response as? HTTPURLResponse else {
-                loadingRequest.finishLoading(
-                    with: NSError(
-                        domain: "PrismStream",
-                        code: -2,
-                        userInfo: [NSLocalizedDescriptionKey: "Stream server returned no HTTP response"]
-                    )
-                )
-                return
-            }
-            guard (200..<300).contains(http.statusCode) else {
-                loadingRequest.finishLoading(
-                    with: NSError(
-                        domain: "PrismStream",
-                        code: http.statusCode,
-                        userInfo: [NSLocalizedDescriptionKey: "Stream server returned HTTP \(http.statusCode)"]
-                    )
-                )
-                return
-            }
-            if let infoRequest {
-                Self.fillContentInformation(infoRequest, response: http)
-            }
-            if let dataRequest, let data {
-                dataRequest.respond(with: data)
-            }
-            loadingRequest.finishLoading()
-        }
+        let token = FetchCancelToken()
         queue.async { [weak self] in
-            self?.tasks[key] = task
+            self?.fetches[key] = token
         }
-        task.resume()
+        log.info("range \(start, privacy: .public)-\(end, privacy: .public) host=\(url.host ?? "-", privacy: .public)")
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let outcome: Result<RangeHTTPClient.ParsedResponse, Error>
+            do {
+                let response = try RangeHTTPClient.fetch(url: url, rangeStart: start, rangeEnd: end)
+                outcome = .success(response)
+            } catch {
+                outcome = .failure(error)
+            }
+            self.queue.async {
+                self.fetches.removeValue(forKey: key)
+                guard !loadingRequest.isCancelled, !loadingRequest.isFinished else { return }
+                switch outcome {
+                case .success(let response):
+                    self.log.info("range \(start, privacy: .public)-\(end, privacy: .public) -> HTTP \(response.statusCode, privacy: .public) body=\(response.body.count, privacy: .public) type=\(response.headers["content-type"] ?? "-", privacy: .public)")
+                    if let infoRequest {
+                        Self.fillContentInformation(infoRequest, response: response)
+                    }
+                    if let dataRequest {
+                        dataRequest.respond(with: response.body)
+                    }
+                    loadingRequest.finishLoading()
+                case .failure(let error):
+                    let summary = PlaybackController.errorSummary(error)
+                    self.log.error("range fetch failed host=\(url.host ?? "-", privacy: .public): \(summary, privacy: .public)")
+                    loadingRequest.finishLoading(with: error)
+                }
+            }
+        }
         return true
     }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
         let key = ObjectIdentifier(loadingRequest)
         queue.async { [weak self] in
-            guard let self else { return }
-            self.tasks[key]?.cancel()
-            self.tasks.removeValue(forKey: key)
+            self?.fetches[key]?.cancel()
+            self?.fetches.removeValue(forKey: key)
         }
     }
 
@@ -131,9 +119,9 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
 
     private static func fillContentInformation(
         _ info: AVAssetResourceLoadingContentInformationRequest,
-        response: HTTPURLResponse
+        response: RangeHTTPClient.ParsedResponse
     ) {
-        if let contentType = response.value(forHTTPHeaderField: "Content-Type") {
+        if let contentType = response.headers["content-type"] {
             let mime = contentType
                 .components(separatedBy: ";")
                 .first?
@@ -145,21 +133,38 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         if let total = totalLength(from: response) {
             info.contentLength = total
         }
-        let acceptsBytes = response.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased().contains("bytes") ?? false
+        let acceptsBytes = response.headers["accept-ranges"]?.lowercased().contains("bytes") ?? false
         info.isByteRangeAccessSupported = response.statusCode == 206 || acceptsBytes
     }
 
-    private static func totalLength(from response: HTTPURLResponse) -> Int64? {
-        if let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
+    private static func totalLength(from response: RangeHTTPClient.ParsedResponse) -> Int64? {
+        if let contentRange = response.headers["content-range"],
            let slash = contentRange.lastIndex(of: "/") {
             let total = contentRange[contentRange.index(after: slash)...].trimmingCharacters(in: .whitespaces)
             if let value = Int64(total) {
                 return value
             }
         }
-        if let length = response.value(forHTTPHeaderField: "Content-Length"), let value = Int64(length) {
+        if let length = response.headers["content-length"], let value = Int64(length) {
             return value
         }
         return nil
+    }
+}
+
+final class FetchCancelToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
     }
 }
