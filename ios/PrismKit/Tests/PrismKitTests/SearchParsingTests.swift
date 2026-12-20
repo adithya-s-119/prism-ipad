@@ -58,10 +58,11 @@ final class SearchParsingTests: XCTestCase {
         XCTAssertEqual(top.title, "Never Gonna Give You Up")
         XCTAssertFalse(ranked.songs.contains { $0.videoId == top.videoId })
         let first = try XCTUnwrap(ranked.songs.first)
+        XCTAssertEqual(first.videoId, "82DM9j80ETo")
         XCTAssertEqual(first.title, "Never Gonna Give You Up")
         // The slowed + reverb knock-off is demoted below exact matches.
-        let knockoffIndex = try XCTUnwrap(ranked.songs.firstIndex { $0.videoId == "5JEbc51kgLo" })
-        XCTAssertGreaterThan(knockoffIndex, 0)
+        let mashupIndex = try XCTUnwrap(ranked.songs.firstIndex { $0.videoId == "-PB_XHb93bk" })
+        XCTAssertGreaterThan(mashupIndex, 0)
     }
 
     func testSearchSkipsMalformedItem() throws {
