@@ -137,8 +137,17 @@ struct SearchView: View {
             .padding(.horizontal, 24)
         } else if let results {
             filterBar
-            let isEmpty = results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty && results.playlists.isEmpty
-            let showSongs = (filter == .all || filter == .songs) && !results.songs.isEmpty
+            let songList: [Track] = {
+                var list = results.songs
+                if let top = results.topResult, !list.contains(where: { $0.videoId == top.videoId }) {
+                    list.insert(top, at: 0)
+                }
+                return list
+            }()
+            let isEmpty = results.topResult == nil && results.songs.isEmpty && results.albums.isEmpty
+                && results.artists.isEmpty && results.playlists.isEmpty
+            let showTop = (filter == .all || filter == .songs) && results.topResult != nil
+            let showSongs = filter == .all && !results.songs.isEmpty
             let showAlbums = (filter == .all || filter == .albums) && !results.albums.isEmpty
             let showArtists = (filter == .all || filter == .artists) && !results.artists.isEmpty
             let showPlaylists = (filter == .all || filter == .playlists) && !results.playlists.isEmpty
@@ -148,10 +157,21 @@ struct SearchView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
             }
+            if showTop, let top = results.topResult {
+                sectionTitle("Top result")
+                TopResultCard(track: top, queue: songList)
+                    .padding(.horizontal, 20)
+            }
             if showSongs {
                 sectionTitle("Songs")
                 ForEach(results.songs) { track in
                     TrackRow(track: track, tracks: results.songs)
+                        .padding(.horizontal, 20)
+                }
+            } else if filter == .songs && !songList.isEmpty {
+                sectionTitle("Songs")
+                ForEach(songList) { track in
+                    TrackRow(track: track, tracks: songList)
                         .padding(.horizontal, 20)
                 }
             }
@@ -353,6 +373,72 @@ struct SearchView: View {
             }
             if !Task.isCancelled {
                 isSearching = false
+            }
+        }
+    }
+}
+
+private struct TopResultCard: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+    let queue: [Track]
+
+    private var isCurrent: Bool {
+        model.player.currentTrack?.videoId == track.videoId
+    }
+
+    var body: some View {
+        Button {
+            Task {
+                if isCurrent {
+                    model.player.togglePlayPause()
+                } else {
+                    await model.play(track, in: queue.isEmpty ? [track] : queue)
+                }
+            }
+        } label: {
+            HStack(spacing: 14) {
+                ArtworkView(url: track.thumbnailURL, size: 92, cornerRadius: 16)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(track.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(track.artist)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text("Song")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: isCurrent && model.player.isActivelyPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 42))
+                    .foregroundStyle(.primary)
+                    .padding(.trailing, 4)
+            }
+            .padding(14)
+            .glassSurface(cornerRadius: 22)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                Task { await model.player.playRadio(for: track) }
+            } label: {
+                Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+            }
+            Button {
+                model.player.playNext(track)
+            } label: {
+                Label("Play Next", systemImage: "arrow.uturn.forward")
+            }
+            Button {
+                model.player.enqueue(track)
+            } label: {
+                Label("Add to Queue", systemImage: "plus.circle")
             }
         }
     }

@@ -457,7 +457,7 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            Text("Full shows the cover, title, progress with times and controls. Compact keeps larger controls with less text. Artwork uses the cover as a full-bleed background. Shapes apply to the cover art and control buttons. On iPad, add the extra-large widget for the biggest layout.")
+            Text("Full shows the cover, title, progress with times and controls. Compact keeps larger controls with less text. Artwork uses the cover as a full-bleed background. Shapes apply to the cover art and control buttons. On iPad, add the extra-large widget for the biggest layout. The separate Vinyl widget spins a record with your cover, tonearm and controls while music plays.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

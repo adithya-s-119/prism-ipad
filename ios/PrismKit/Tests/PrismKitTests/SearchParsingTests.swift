@@ -13,14 +13,16 @@ final class SearchParsingTests: XCTestCase {
     func testSearchParsesAllSections() throws {
         let results = try InnerTubeParser.parseSearch(try fixtureData("search_fixture.json"))
 
-        XCTAssertGreaterThanOrEqual(results.songs.count, 8)
-        let first = try XCTUnwrap(results.songs.first)
-        XCTAssertEqual(first.videoId, "dQw4w9WgXcQ")
-        XCTAssertEqual(first.title, "Never Gonna Give You Up")
-        XCTAssertEqual(first.artist, "Rick Astley")
-        XCTAssertEqual(first.durationSeconds, 214)
-        XCTAssertNotNil(first.thumbnailURL)
+        // YouTube Music's top-result card is kept separately from the song rows.
+        let top = try XCTUnwrap(results.topResult)
+        XCTAssertEqual(top.videoId, "dQw4w9WgXcQ")
+        XCTAssertEqual(top.title, "Never Gonna Give You Up")
+        XCTAssertEqual(top.artist, "Rick Astley")
+        XCTAssertEqual(top.durationSeconds, 214)
+        XCTAssertNotNil(top.thumbnailURL)
+        XCTAssertFalse(results.songs.contains { $0.videoId == "dQw4w9WgXcQ" })
 
+        XCTAssertGreaterThanOrEqual(results.songs.count, 8)
         let flatSong = try XCTUnwrap(results.songs.first { $0.videoId == "lYBUbBu4W08" })
         XCTAssertEqual(flatSong.title, "Never Gonna Give You Up")
         XCTAssertEqual(flatSong.artist, "Rick Astley")
@@ -47,9 +49,25 @@ final class SearchParsingTests: XCTestCase {
         XCTAssertFalse(results.artists.contains { $0.name == "Lyrics of the Lost" })
     }
 
+    func testSearchWithQueryRanksExactTitleFirst() throws {
+        let data = try fixtureData("search_fixture.json")
+        let ranked = try InnerTubeParser.parseSearch(data, query: "never gonna give you up")
+        // A plain song version wins over YouTube's official music video card.
+        let top = try XCTUnwrap(ranked.topResult)
+        XCTAssertEqual(top.videoId, "lYBUbBu4W08")
+        XCTAssertEqual(top.title, "Never Gonna Give You Up")
+        XCTAssertFalse(ranked.songs.contains { $0.videoId == top.videoId })
+        let first = try XCTUnwrap(ranked.songs.first)
+        XCTAssertEqual(first.title, "Never Gonna Give You Up")
+        // The slowed + reverb knock-off is demoted below exact matches.
+        let knockoffIndex = try XCTUnwrap(ranked.songs.firstIndex { $0.videoId == "5JEbc51kgLo" })
+        XCTAssertGreaterThan(knockoffIndex, 0)
+    }
+
     func testSearchSkipsMalformedItem() throws {
         let data = try fixtureData("search_fixture.json")
         let baseline = try InnerTubeParser.parseSearch(data)
+        XCTAssertNotNil(baseline.topResult)
 
         var root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         var contents = try XCTUnwrap(root["contents"] as? [String: Any])
@@ -74,11 +92,31 @@ final class SearchParsingTests: XCTestCase {
         let mutated = try JSONSerialization.data(withJSONObject: root)
 
         let results = try InnerTubeParser.parseSearch(mutated)
-        XCTAssertEqual(results.songs.count, baseline.songs.count - 1)
+        XCTAssertNil(results.topResult)
+        XCTAssertEqual(results.songs.count, baseline.songs.count)
         XCTAssertFalse(results.songs.contains { $0.videoId == "dQw4w9WgXcQ" })
         XCTAssertEqual(results.albums.count, baseline.albums.count)
         XCTAssertEqual(results.artists.count, baseline.artists.count)
         XCTAssertEqual(results.playlists.count, baseline.playlists.count)
+    }
+
+    func testSearchRankerMatchQualityAndAbbreviations() {
+        XCTAssertEqual(SearchRanker.match(query: "let down", title: "Let Down"), 1.0)
+        XCTAssertGreaterThan(
+            SearchRanker.match(query: "let down", title: "Let Down (Remastered)"),
+            SearchRanker.match(query: "let down", title: "Let Me Down Slowly")
+        )
+        // Cover versions are demoted unless the query asks for a cover.
+        XCTAssertLessThan(
+            SearchRanker.match(query: "let down", title: "Let Down (Cover)"),
+            SearchRanker.match(query: "let down", title: "Let Down")
+        )
+        XCTAssertFalse(SearchRanker.knockoffMarks(title: "Let Down (Cover)", query: "let down cover").contains("cover"))
+        // Abbreviations: "adtr" -> A Day To Remember, "rhcp" -> Red Hot Chili Peppers.
+        XCTAssertEqual(SearchRanker.match(query: "adtr", title: "A Day To Remember"), 0.9)
+        XCTAssertEqual(SearchRanker.match(query: "rhcp", title: "Red Hot Chili Peppers"), 0.9)
+        XCTAssertEqual(SearchRanker.popularity(in: ["3.3M views", "4:43"]), 3_300_000)
+        XCTAssertEqual(SearchRanker.popularity(in: ["1.8B views"]), 1_800_000_000)
     }
 
     func testSearchThrowsOnGarbage() {

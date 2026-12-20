@@ -3,17 +3,22 @@ import Foundation
 public enum InnerTubeParser {
     // MARK: - Search
 
-    public static func parseSearch(_ data: Data) throws -> SearchResults {
+    public static func parseSearch(_ data: Data, query: String? = nil) throws -> SearchResults {
         let root = try jsonObject(data)
+        var topResult: Track?
+        var topResultIsVideo = false
         var songs: [Track] = []
+        var songMeta: [String: (isVideo: Bool, popularity: Int)] = [:]
         var albums: [AlbumSummary] = []
         var artists: [ArtistSummary] = []
         var playlists: [PlaylistSummary] = []
 
         for section in searchSections(in: root) {
             if let card = section["musicCardShelfRenderer"] as? [String: Any] {
-                if let track = track(fromCard: card) {
-                    songs.append(track)
+                if topResult == nil, let track = track(fromCard: card) {
+                    topResult = track
+                    let kind = (textRuns(of: card["subtitle"]).first ?? "").lowercased()
+                    topResultIsVideo = kind.contains("video")
                 }
             } else if let itemSection = section["itemSectionRenderer"] as? [String: Any],
                       let items = itemSection["contents"] as? [[String: Any]] {
@@ -24,7 +29,8 @@ public enum InnerTubeParser {
                             songs: &songs,
                             albums: &albums,
                             artists: &artists,
-                            playlists: &playlists
+                            playlists: &playlists,
+                            songMeta: &songMeta
                         )
                     } else if let renderer = item["musicTwoRowItemRenderer"] as? [String: Any] {
                         classify(
@@ -44,7 +50,8 @@ public enum InnerTubeParser {
                         songs: &songs,
                         albums: &albums,
                         artists: &artists,
-                        playlists: &playlists
+                        playlists: &playlists,
+                        songMeta: &songMeta
                     )
                 }
             } else if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any],
@@ -61,7 +68,91 @@ public enum InnerTubeParser {
             }
         }
 
-        return SearchResults(songs: songs, albums: albums, artists: artists, playlists: playlists)
+        let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedQuery.isEmpty {
+            let ranked = songs.enumerated().map { index, track -> (track: Track, score: Double, position: Int) in
+                let meta = songMeta[track.videoId] ?? (isVideo: false, popularity: 0)
+                let score = SearchRanker.songScore(
+                    query: trimmedQuery,
+                    title: track.title,
+                    artist: track.artist,
+                    isVideo: meta.isVideo,
+                    popularity: meta.popularity,
+                    position: index
+                )
+                return (track, score, index)
+            }.sorted { lhs, rhs in
+                lhs.score == rhs.score ? lhs.position < rhs.position : lhs.score > rhs.score
+            }
+            songs = ranked.map { $0.track }
+
+            let rankedAlbums = albums.enumerated().map { index, album in
+                (album, SearchRanker.itemScore(
+                    query: trimmedQuery,
+                    title: album.title,
+                    extra: album.artist ?? "",
+                    weight: album.title.lowercased().hasPrefix("single") ? 0.8 : 0.93,
+                    position: index
+                ), index)
+            }.sorted { lhs, rhs in
+                lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 > rhs.1
+            }
+            albums = rankedAlbums.map { $0.0 }
+
+            let rankedArtists = artists.enumerated().map { index, artist in
+                (artist, SearchRanker.itemScore(
+                    query: trimmedQuery,
+                    title: artist.name,
+                    weight: 1.0,
+                    position: index
+                ), index)
+            }.sorted { lhs, rhs in
+                lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 > rhs.1
+            }
+            artists = rankedArtists.map { $0.0 }
+
+            let rankedPlaylists = playlists.enumerated().map { index, playlist in
+                (playlist, SearchRanker.itemScore(
+                    query: trimmedQuery,
+                    title: playlist.title,
+                    extra: playlist.author ?? "",
+                    weight: 0.62,
+                    position: index
+                ), index)
+            }.sorted { lhs, rhs in
+                lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 > rhs.1
+            }
+            playlists = rankedPlaylists.map { $0.0 }
+
+            // YouTube's top card is kept unless it's a cover/remix the query didn't ask for,
+            // or a music video where a plain song version is available.
+            if let top = topResult, !SearchRanker.knockoffMarks(title: top.title, query: trimmedQuery).isEmpty {
+                topResult = nil
+            }
+            if let top = topResult, topResultIsVideo {
+                let replacement = songs.first { track in
+                    let meta = songMeta[track.videoId] ?? (isVideo: false, popularity: 0)
+                    return !meta.isVideo && SearchRanker.match(query: trimmedQuery, title: track.title, extra: track.artist) >= 0.95
+                }
+                if let replacement {
+                    topResult = replacement
+                }
+            }
+            if topResult == nil {
+                topResult = songs.first
+            }
+            if let top = topResult {
+                songs.removeAll { $0.videoId == top.videoId }
+            }
+        }
+
+        return SearchResults(
+            topResult: topResult,
+            songs: songs,
+            albums: albums,
+            artists: artists,
+            playlists: playlists
+        )
     }
 
     // MARK: - Shared JSON helpers
@@ -283,6 +374,25 @@ public enum InnerTubeParser {
         artists: inout [ArtistSummary],
         playlists: inout [PlaylistSummary]
     ) {
+        var ignoredMeta: [String: (isVideo: Bool, popularity: Int)] = [:]
+        classify(
+            responsiveItem: renderer,
+            songs: &songs,
+            albums: &albums,
+            artists: &artists,
+            playlists: &playlists,
+            songMeta: &ignoredMeta
+        )
+    }
+
+    static func classify(
+        responsiveItem renderer: [String: Any],
+        songs: inout [Track],
+        albums: inout [AlbumSummary],
+        artists: inout [ArtistSummary],
+        playlists: inout [PlaylistSummary],
+        songMeta: inout [String: (isVideo: Bool, popularity: Int)]
+    ) {
         let flex = (renderer["flexColumns"] as? [[String: Any]] ?? []).compactMap {
             $0["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any]
         }
@@ -356,6 +466,10 @@ public enum InnerTubeParser {
                         thumbnailURL: thumbnail
                     )
                 )
+                songMeta[watchId] = (
+                    isVideo: kind == "video" || isVideoRenderer(renderer),
+                    popularity: SearchRanker.popularity(in: secondRuns)
+                )
             } else if let browse = browse, browse.hasPrefix("VL") {
                 playlists.append(
                     PlaylistSummary(
@@ -369,6 +483,20 @@ public enum InnerTubeParser {
                 )
             }
         }
+    }
+
+    /// True when the row's watch endpoint is a music video rather than an album-track song.
+    static func isVideoRenderer(_ renderer: [String: Any]) -> Bool {
+        guard let endpoint = renderer["navigationEndpoint"] as? [String: Any],
+              let watch = endpoint["watchEndpoint"] as? [String: Any],
+              let configs = watch["watchEndpointMusicSupportedConfigs"] as? [String: Any],
+              let music = configs["watchEndpointMusicConfig"] as? [String: Any],
+              let type = music["musicVideoType"] as? String else {
+            return false
+        }
+        return type == "MUSIC_VIDEO_TYPE_OMV"
+            || type == "MUSIC_VIDEO_TYPE_UGC"
+            || type == "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"
     }
 
     static func classify(

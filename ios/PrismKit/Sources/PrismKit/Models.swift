@@ -90,17 +90,21 @@ public struct PlaylistSummary: Identifiable, Hashable, Codable, Sendable {
 }
 
 public struct SearchResults: Equatable, Sendable {
+    /// YouTube Music's own top-result card (or, when absent, the best-matching song).
+    public let topResult: Track?
     public let songs: [Track]
     public let albums: [AlbumSummary]
     public let artists: [ArtistSummary]
     public let playlists: [PlaylistSummary]
 
     public init(
+        topResult: Track? = nil,
         songs: [Track] = [],
         albums: [AlbumSummary] = [],
         artists: [ArtistSummary] = [],
         playlists: [PlaylistSummary] = []
     ) {
+        self.topResult = topResult
         self.songs = songs
         self.albums = albums
         self.artists = artists

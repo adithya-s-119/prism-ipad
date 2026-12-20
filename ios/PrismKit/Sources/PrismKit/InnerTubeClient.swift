@@ -126,8 +126,24 @@ public actor InnerTubeClient {
     // MARK: - Public API
 
     public func search(query: String) async throws -> SearchResults {
-        let data = try await post(endpoint: "search", body: ["query": query])
-        return try InnerTubeParser.parseSearch(data)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Search anonymously like Prism so results stay generic (not personalised/trending) and
+        // never land in the account's YouTube search history.
+        let data = try await post(
+            endpoint: "search",
+            body: ["query": trimmed],
+            client: Self.webClient,
+            sendAuth: false
+        )
+        var results = try InnerTubeParser.parseSearch(data, query: trimmed)
+        if results.topResult == nil && results.songs.isEmpty && results.albums.isEmpty
+            && results.artists.isEmpty && results.playlists.isEmpty {
+            // Some regions (e.g. South Korea) require a signed-in account for search.
+            if let authed = try? await post(endpoint: "search", body: ["query": trimmed]) {
+                results = try InnerTubeParser.parseSearch(authed, query: trimmed)
+            }
+        }
+        return results
     }
 
     public func home() async throws -> HomeFeed {
