@@ -18,6 +18,8 @@ final class PlaybackController {
     private(set) var lyrics: Lyrics?
     private(set) var isLoadingLyrics = false
     private(set) var volume: Float = 1.0
+    private(set) var sleepTimerEndsAt: Date?
+    private(set) var stopAfterCurrentTrack = false
     var errorMessage: String?
     var lyricsEnabled = true
     @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
@@ -33,6 +35,7 @@ final class PlaybackController {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var failObserver: NSObjectProtocol?
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private var manualLyricsTrackId: String?
     @ObservationIgnored private var retryCount = 0
     @ObservationIgnored private var itemGeneration = 0
@@ -72,6 +75,34 @@ final class PlaybackController {
         guard !tracks.isEmpty else { return }
         let safeIndex = tracks.indices.contains(index) ? index : 0
         queue = Queue(tracks: tracks, startAt: safeIndex)
+        await startCurrentTrack()
+    }
+
+    /// Plays a collection in shuffled order, starting with its first track.
+    func playShuffled(_ tracks: [Track]) async {
+        guard !tracks.isEmpty else { return }
+        var shuffled = tracks.shuffled()
+        if let first = tracks.first, let index = shuffled.firstIndex(of: first), index != 0 {
+            shuffled.swapAt(0, index)
+        }
+        queue = Queue(tracks: shuffled, startAt: 0)
+        await startCurrentTrack()
+    }
+
+    /// Builds a radio/mix queue seeded from `track` (falls back to playing just the track).
+    func playRadio(for track: Track) async {
+        errorMessage = nil
+        isLoading = true
+        log.info("radio request video=\(track.videoId, privacy: .public)")
+        var tracks = [track]
+        if let radio = try? await client.radio(videoId: track.videoId), !radio.tracks.isEmpty {
+            tracks = radio.tracks
+            if !tracks.contains(where: { $0.videoId == track.videoId }) {
+                tracks.insert(track, at: 0)
+            }
+        }
+        let startIndex = tracks.firstIndex(where: { $0.videoId == track.videoId }) ?? 0
+        queue = Queue(tracks: tracks, startAt: startIndex)
         await startCurrentTrack()
     }
 
@@ -162,6 +193,58 @@ final class PlaybackController {
 
     func cycleRepeat() {
         queue.cycleRepeat()
+    }
+
+    // MARK: - Queue editing
+
+    func removeFromQueue(at index: Int) {
+        guard queue.tracks.indices.contains(index), index != queue.currentIndex else { return }
+        queue.remove(at: index)
+    }
+
+    func clearUpcoming() {
+        guard let current = queue.current else { return }
+        var trimmed = Queue(tracks: [current], startAt: 0)
+        trimmed.repeatMode = queue.repeatMode
+        queue = trimmed
+    }
+
+    // MARK: - Sleep timer
+
+    func startSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        guard minutes > 0 else { return }
+        let end = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        sleepTimerEndsAt = end
+        stopAfterCurrentTrack = false
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            guard self.sleepTimerEndsAt == end else { return }
+            self.sleepTimerEndsAt = nil
+            self.sleepTask = nil
+            self.pauseForSleepTimer()
+        }
+    }
+
+    func sleepAfterCurrentTrack() {
+        cancelSleepTimer()
+        stopAfterCurrentTrack = true
+    }
+
+    func cancelSleepTimer() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimerEndsAt = nil
+        stopAfterCurrentTrack = false
+    }
+
+    private func pauseForSleepTimer() {
+        player.pause()
+        isPlaying = false
+        log.info("sleep timer paused playback")
+        updateNowPlayingInfo()
     }
 
     // MARK: - Volume
@@ -403,12 +486,25 @@ final class PlaybackController {
     private func handleTrackEnded() async {
         guard currentTrack != nil else { return }
         log.info("track ended")
+        if stopAfterCurrentTrack {
+            stopAfterCurrentTrack = false
+            pauseForSleepTimer()
+            return
+        }
         // Repeat-one always restarts the current song on auto-advance, even mid-queue.
         if queue.repeatMode == .one {
             restartCurrent()
             return
         }
         guard let target = queue.next() else {
+            if await extendWithRadioIfNeeded(), let nextTarget = queue.next() {
+                if nextTarget == currentTrack {
+                    restartCurrent()
+                } else {
+                    await startCurrentTrack()
+                }
+                return
+            }
             isPlaying = false
             updateNowPlayingInfo()
             return
@@ -418,6 +514,22 @@ final class PlaybackController {
             return
         }
         await startCurrentTrack()
+    }
+
+    /// End-of-queue autoplay: appends more songs from YouTube Music's radio for the last track.
+    private func extendWithRadioIfNeeded() async -> Bool {
+        let autoplay = UserDefaults.standard.object(forKey: "autoplayEnabled") as? Bool ?? true
+        guard autoplay, let current = currentTrack else { return false }
+        log.info("autoplay radio video=\(current.videoId, privacy: .public)")
+        guard let radio = try? await client.radio(videoId: current.videoId) else { return false }
+        let existing = Set(queue.tracks.map(\.videoId))
+        var added = 0
+        for track in radio.tracks where !existing.contains(track.videoId) && track.videoId != current.videoId {
+            queue.append(track)
+            added += 1
+        }
+        log.info("autoplay added=\(added, privacy: .public)")
+        return added > 0
     }
 
     private static func statusCode(from error: Error?) -> Int? {

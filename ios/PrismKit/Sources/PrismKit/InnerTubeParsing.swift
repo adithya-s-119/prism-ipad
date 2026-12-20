@@ -179,13 +179,47 @@ public enum InnerTubeParser {
     }
 
     static func browseId(_ endpoint: Any?) -> String? {
-        guard let dictionary = endpoint as? [String: Any],
+        browseEndpointInfo(endpoint)?.id
+    }
+
+    /// Reads the `browseEndpoint` (browse id and optional params) out of a navigation endpoint
+    /// or a command object such as `clickCommand`.
+    static func browseEndpointInfo(_ node: Any?) -> (id: String, params: String?)? {
+        guard let dictionary = node as? [String: Any],
               let browse = dictionary["browseEndpoint"] as? [String: Any],
-              let browseId = browse["browseId"] as? String,
-              !browseId.isEmpty else {
+              let id = nonEmpty(browse["browseId"] as? String) else {
             return nil
         }
-        return browseId
+        return (id, nonEmpty(browse["params"] as? String))
+    }
+
+    /// Depth-first search for the first dictionary stored under `name`.
+    static func findFirstValue(named name: String, in node: Any) -> [String: Any]? {
+        if let dictionary = node as? [String: Any] {
+            if let found = dictionary[name] as? [String: Any] { return found }
+            for value in dictionary.values {
+                if let found = findFirstValue(named: name, in: value) { return found }
+            }
+        } else if let array = node as? [Any] {
+            for item in array {
+                if let found = findFirstValue(named: name, in: item) { return found }
+            }
+        }
+        return nil
+    }
+
+    /// Finds the `continuationCommand.token` (or legacy `nextContinuationData.continuation`)
+    /// anywhere in a browse/search response.
+    static func continuationToken(in root: [String: Any]) -> String? {
+        if let command = findFirstValue(named: "continuationCommand", in: root),
+           let token = nonEmpty(command["token"] as? String) {
+            return token
+        }
+        if let next = findFirstValue(named: "nextContinuationData", in: root),
+           let token = nonEmpty(next["continuation"] as? String) {
+            return token
+        }
+        return nil
     }
 
     static func thumbnailURL(fromThumbnails container: Any?) -> URL? {
@@ -271,7 +305,8 @@ public enum InnerTubeParser {
                 }
             }
         }
-        let browse = browseId(renderer["navigationEndpoint"])
+        let browseInfo = browseEndpointInfo(renderer["navigationEndpoint"])
+        let browse = browseInfo?.id
 
         switch kind {
         case "artist":
@@ -300,7 +335,8 @@ public enum InnerTubeParser {
                         title: title,
                         author: cleanedName(from: metadata),
                         trackCount: nil,
-                        thumbnailURL: thumbnail
+                        thumbnailURL: thumbnail,
+                        params: browseInfo?.params
                     )
                 )
             }
@@ -327,7 +363,8 @@ public enum InnerTubeParser {
                         title: title,
                         author: cleanedName(from: metadata),
                         trackCount: nil,
-                        thumbnailURL: thumbnail
+                        thumbnailURL: thumbnail,
+                        params: browseInfo?.params
                     )
                 )
             }
@@ -341,7 +378,8 @@ public enum InnerTubeParser {
         playlists: inout [PlaylistSummary]
     ) {
         let title = (text(of: renderer["title"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let browse = browseId(renderer["navigationEndpoint"]) else { return }
+        guard !title.isEmpty, let browseInfo = browseEndpointInfo(renderer["navigationEndpoint"]) else { return }
+        let browse = browseInfo.id
         let subtitleRuns = textRuns(of: renderer["subtitle"])
         let kind = (subtitleRuns.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let metadata = metadataTokens(from: subtitleRuns)
@@ -368,7 +406,8 @@ public enum InnerTubeParser {
                     title: title,
                     author: cleanedName(from: metadata),
                     trackCount: nil,
-                    thumbnailURL: thumbnail
+                    thumbnailURL: thumbnail,
+                    params: browseInfo.params
                 )
             )
         }
@@ -458,12 +497,29 @@ public enum InnerTubeParser {
                 if !items.isEmpty {
                     sections.append(HomeSection(id: "home-\(index)-\(title)", title: title, items: items))
                 }
+            } else if let grid = section["gridRenderer"] as? [String: Any] {
+                let gridHeader = (grid["header"] as? [String: Any])?["gridHeaderRenderer"] as? [String: Any]
+                let title = nonEmpty(text(of: (gridHeader ?? [:])["title"])) ?? "Browse"
+                var items: [HomeItem] = []
+                for item in grid["items"] as? [[String: Any]] ?? [] {
+                    items.append(contentsOf: homeItems(in: item))
+                }
+                if !items.isEmpty {
+                    sections.append(HomeSection(id: "home-\(index)-\(title)", title: title, items: items))
+                }
             }
         }
         return HomeFeed(sections: sections)
     }
 
     static func homeItems(in item: [String: Any]) -> [HomeItem] {
+        if let button = item["musicNavigationButtonRenderer"] as? [String: Any] {
+            guard let title = nonEmpty(text(of: button["buttonText"])),
+                  let info = browseEndpointInfo(button["clickCommand"] ?? button["navigationEndpoint"]) else {
+                return []
+            }
+            return [.link(title: title, browseId: info.id, params: info.params)]
+        }
         if let renderer = item["musicTwoRowItemRenderer"] as? [String: Any] {
             return homeItem(fromTwoRow: renderer).map { [$0] } ?? []
         }
@@ -489,9 +545,10 @@ public enum InnerTubeParser {
 
     static func homeItem(fromTwoRow renderer: [String: Any]) -> HomeItem? {
         guard let title = nonEmpty(text(of: renderer["title"])),
-              let browse = browseId(renderer["navigationEndpoint"]) else {
+              let browseInfo = browseEndpointInfo(renderer["navigationEndpoint"]) else {
             return nil
         }
+        let browse = browseInfo.id
         let subtitle = textRuns(of: renderer["subtitle"])
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -503,9 +560,13 @@ public enum InnerTubeParser {
                     title: title,
                     author: subtitle.isEmpty ? nil : subtitle,
                     trackCount: nil,
-                    thumbnailURL: thumbnail
+                    thumbnailURL: thumbnail,
+                    params: browseInfo.params
                 )
             )
+        }
+        if browse.hasPrefix("FEmusic_moods") {
+            return .link(title: title, browseId: browse, params: browseInfo.params)
         }
         if browse.hasPrefix("MPRE") {
             return .album(
@@ -528,7 +589,19 @@ public enum InnerTubeParser {
 
     public static func parseCollection(_ data: Data) throws -> CollectionPage {
         let root = try jsonObject(data)
-        let sections = browseSections(in: root)
+        var sections = browseSections(in: root)
+        // Continuation pages wrap their rows in `continuationContents` instead of a tab layout.
+        if let continuation = root["continuationContents"] as? [String: Any] {
+            if let shelf = continuation["musicPlaylistShelfContinuation"] as? [String: Any] {
+                sections.append(["musicPlaylistShelfRenderer": shelf])
+            }
+            if let shelf = continuation["musicShelfContinuation"] as? [String: Any] {
+                sections.append(["musicShelfRenderer": shelf])
+            }
+            if let grid = continuation["gridContinuation"] as? [String: Any] {
+                sections.append(["gridRenderer": grid])
+            }
+        }
         let rawTitle = collectionTitle(in: root, sections: sections)
 
         var tracks: [Track] = []
@@ -606,7 +679,14 @@ public enum InnerTubeParser {
             }
         }
 
-        return CollectionPage(title: rawTitle ?? "Playlist", tracks: tracks, albums: albums, playlists: playlists)
+        return CollectionPage(
+            title: rawTitle ?? "Playlist",
+            tracks: tracks,
+            albums: albums,
+            playlists: playlists,
+            artists: artists,
+            continuation: continuationToken(in: root)
+        )
     }
 
     static func collectionTitle(in root: [String: Any], sections: [[String: Any]]) -> String? {
@@ -616,6 +696,14 @@ public enum InnerTubeParser {
                 return title
             }
             if let header = section["musicDetailHeaderRenderer"] as? [String: Any],
+               let title = nonEmpty(text(of: header["title"])) {
+                return title
+            }
+            if let header = section["musicImmersiveHeaderRenderer"] as? [String: Any],
+               let title = nonEmpty(text(of: header["title"])) {
+                return title
+            }
+            if let header = section["musicVisualHeaderRenderer"] as? [String: Any],
                let title = nonEmpty(text(of: header["title"])) {
                 return title
             }
@@ -699,10 +787,15 @@ public enum InnerTubeParser {
 
     // MARK: - Library landing
 
+    /// Default browse id of the signed-in account's "Liked Music" playlist on YouTube Music.
+    public static let likedSongsBrowseId = "VLLM"
+
     public static func parseLibraryLanding(_ data: Data) throws -> LibraryLanding {
         let root = try jsonObject(data)
         var playlists: [PlaylistSummary] = []
         var seen = Set<String>()
+        var albums: [AlbumSummary] = []
+        var seenAlbums = Set<String>()
         var likedSongsBrowseId: String?
 
         func add(_ playlist: PlaylistSummary) {
@@ -718,44 +811,148 @@ public enum InnerTubeParser {
             }
         }
 
-        func consume(_ item: [String: Any]) {
-            if let row = item["musicTwoRowItemRenderer"] as? [String: Any] {
-                if case .playlist(let playlist)? = homeItem(fromTwoRow: row) {
-                    add(playlist)
+        func addAlbum(_ album: AlbumSummary) {
+            if seenAlbums.insert(album.browseId).inserted {
+                albums.append(album)
+            }
+        }
+
+        // Walk the whole browse response: signed-in Library landing pages put their rows in
+        // carousels, grids or plain item sections depending on the account and YT version.
+        func walk(_ node: Any) {
+            if let array = node as? [Any] {
+                for item in array { walk(item) }
+                return
+            }
+            guard let dictionary = node as? [String: Any] else { return }
+            if let row = dictionary["musicTwoRowItemRenderer"] as? [String: Any],
+               let item = homeItem(fromTwoRow: row) {
+                switch item {
+                case .playlist(let playlist): add(playlist)
+                case .album(let album): addAlbum(album)
+                default: break
                 }
-            } else if let row = item["musicResponsiveListItemRenderer"] as? [String: Any] {
+            }
+            if let row = dictionary["musicResponsiveListItemRenderer"] as? [String: Any] {
                 var songs: [Track] = []
-                var albums: [AlbumSummary] = []
+                var foundAlbums: [AlbumSummary] = []
                 var artists: [ArtistSummary] = []
                 var found: [PlaylistSummary] = []
                 classify(
                     responsiveItem: row,
                     songs: &songs,
-                    albums: &albums,
+                    albums: &foundAlbums,
                     artists: &artists,
                     playlists: &found
                 )
                 found.forEach(add)
+                foundAlbums.forEach(addAlbum)
+            }
+            for value in dictionary.values {
+                walk(value)
             }
         }
+        walk(root["contents"] ?? [:])
 
-        for section in browseSections(in: root) {
-            if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any],
-               let items = carousel["contents"] as? [[String: Any]] {
-                items.forEach(consume)
-            } else if let shelf = section["musicShelfRenderer"] as? [String: Any],
-                      let items = shelf["contents"] as? [[String: Any]] {
-                items.forEach(consume)
-            } else if let grid = section["gridRenderer"] as? [String: Any],
-                      let items = grid["items"] as? [[String: Any]] {
-                items.forEach(consume)
-            } else if let itemSection = section["itemSectionRenderer"] as? [String: Any],
-                      let items = itemSection["contents"] as? [[String: Any]] {
-                items.forEach(consume)
+        return LibraryLanding(playlists: playlists, likedSongsBrowseId: likedSongsBrowseId, albums: albums)
+    }
+
+    // MARK: - Search suggestions
+
+    public static func parseSearchSuggestions(_ data: Data) -> [String] {
+        guard let root = try? jsonObject(data) else { return [] }
+        var result: [String] = []
+        var seen = Set<String>()
+        func walk(_ node: Any) {
+            if let array = node as? [Any] {
+                for item in array { walk(item) }
+                return
+            }
+            guard let dictionary = node as? [String: Any] else { return }
+            if let renderer = dictionary["searchSuggestionRenderer"] as? [String: Any],
+               let suggestion = nonEmpty(text(of: renderer["suggestion"])),
+               seen.insert(suggestion).inserted {
+                result.append(suggestion)
+            }
+            for value in dictionary.values { walk(value) }
+        }
+        walk(root["contents"] ?? root)
+        return result
+    }
+
+    // MARK: - Account
+
+    public static func parseAccountInfo(_ data: Data) -> AccountInfo? {
+        guard let root = try? jsonObject(data) else { return nil }
+        guard let header = findFirstValue(named: "activeAccountHeaderRenderer", in: root) else { return nil }
+        let name = nonEmpty(text(of: header["accountName"])) ?? "YouTube Music"
+        let email = nonEmpty(text(of: header["email"])) ?? nonEmpty(text(of: header["channelHandle"]))
+        let avatar = thumbnailURL(fromThumbnails: header["accountPhoto"])
+        return AccountInfo(name: name, email: email, avatarURL: avatar)
+    }
+
+    // MARK: - Radio / queue panel
+
+    static func bylineArtist(_ runs: [String]) -> String {
+        let joined = runs.joined()
+        let parts = joined
+            .components(separatedBy: CharacterSet(charactersIn: "•·"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { token in
+                !token.isEmpty && parseDuration(token) == nil && !isStatToken(token)
+            }
+        if let first = parts.first { return first }
+        return joined.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func panelVideoTrack(from renderer: [String: Any]) -> Track? {
+        guard let videoId = nonEmpty(renderer["videoId"] as? String),
+              let title = nonEmpty(text(of: renderer["title"])) else {
+            return nil
+        }
+        let bylineSource: Any? = renderer["longBylineText"] != nil
+            ? renderer["longBylineText"]
+            : renderer["shortBylineText"]
+        let byline = textRuns(of: bylineSource)
+        let duration = parseDuration(text(of: renderer["lengthText"]) ?? "")
+        return Track(
+            videoId: videoId,
+            title: title,
+            artist: bylineArtist(byline),
+            album: nil,
+            durationSeconds: duration,
+            thumbnailURL: thumbnailURL(in: renderer)
+        )
+    }
+
+    public static func parseRadio(_ data: Data) -> RadioQueue {
+        guard let root = try? jsonObject(data) else { return RadioQueue() }
+        guard let panel = findFirstValue(named: "playlistPanelRenderer", in: root)
+            ?? findFirstValue(named: "playlistPanelContinuation", in: root) else {
+            return RadioQueue()
+        }
+        var tracks: [Track] = []
+        var seen = Set<String>()
+        func add(_ track: Track?) {
+            guard let track, seen.insert(track.videoId).inserted else { return }
+            tracks.append(track)
+        }
+        for item in panel["contents"] as? [Any] ?? [] {
+            guard let dictionary = item as? [String: Any] else { continue }
+            if let renderer = dictionary["playlistPanelVideoRenderer"] as? [String: Any] {
+                add(panelVideoTrack(from: renderer))
+            } else if let wrapper = dictionary["playlistPanelVideoWrapperRenderer"] as? [String: Any] {
+                let primary = (wrapper["primaryRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any]
+                if let primary {
+                    add(panelVideoTrack(from: primary))
+                } else if let fallback = wrapper["primaryRenderer"] as? [String: Any], fallback["videoId"] != nil {
+                    add(panelVideoTrack(from: fallback))
+                }
             }
         }
-
-        return LibraryLanding(playlists: playlists, likedSongsBrowseId: likedSongsBrowseId)
+        let header = findFirstValue(named: "musicQueueHeaderRenderer", in: root)
+        let title = nonEmpty(text(of: (header ?? [:])["subtitle"]))
+        return RadioQueue(title: title, tracks: tracks)
     }
 
     // MARK: - Player

@@ -4,6 +4,13 @@ import PrismKit
 struct CollectionRoute: Hashable {
     let browseId: String
     let title: String
+    let params: String?
+
+    init(browseId: String, title: String, params: String? = nil) {
+        self.browseId = browseId
+        self.title = title
+        self.params = params
+    }
 }
 
 struct CollectionView: View {
@@ -11,6 +18,7 @@ struct CollectionView: View {
     @Environment(\.dismiss) private var dismiss
     let browseId: String
     var fallbackTitle: String = ""
+    var params: String? = nil
 
     @State private var page: CollectionPage?
     @State private var isLoading = false
@@ -30,6 +38,28 @@ struct CollectionView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
                 } else if let page {
+                    if !page.tracks.isEmpty {
+                        HStack(spacing: 12) {
+                            Button {
+                                Task { await model.player.play(tracks: page.tracks, startAt: 0) }
+                            } label: {
+                                Label("Play", systemImage: "play.fill")
+                            }
+                            .glassButtonStyle(prominent: true)
+                            Button {
+                                Task { await model.player.playShuffled(page.tracks) }
+                            } label: {
+                                Label("Shuffle", systemImage: "shuffle")
+                            }
+                            .glassButtonStyle()
+                            Spacer()
+                            Text("\(page.tracks.count) \(page.tracks.count == 1 ? "song" : "songs")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 4)
+                    }
                     if page.tracks.isEmpty && page.albums.isEmpty && page.playlists.isEmpty && !isLoading {
                         Text("Nothing to play here yet.")
                             .foregroundStyle(.secondary)
@@ -53,7 +83,13 @@ struct CollectionView: View {
                     if !page.playlists.isEmpty {
                         gridSection(title: "Playlists") {
                             ForEach(page.playlists) { playlist in
-                                NavigationLink(value: CollectionRoute(browseId: playlist.id, title: playlist.title)) {
+                                NavigationLink(
+                                    value: CollectionRoute(
+                                        browseId: playlist.id,
+                                        title: playlist.title,
+                                        params: playlist.params
+                                    )
+                                ) {
                                     gridCard(title: playlist.title, subtitle: playlist.author ?? "Playlist", url: playlist.thumbnailURL)
                                 }
                                 .buttonStyle(.plain)
@@ -82,7 +118,7 @@ struct CollectionView: View {
                 .accessibilityLabel("Back")
             }
         }
-        .task(id: browseId) { await load(force: false) }
+        .task(id: browseId + "|" + (params ?? "")) { await load(force: false) }
     }
 
     @ViewBuilder
@@ -124,7 +160,7 @@ struct CollectionView: View {
         isLoading = true
         errorText = nil
         do {
-            page = try await model.client.browse(browseId: browseId)
+            page = try await model.client.browse(browseId: browseId, params: params)
         } catch {
             if page == nil {
                 errorText = "Couldn't load this page. Check your connection and try again."

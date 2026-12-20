@@ -4,6 +4,7 @@ import PrismKit
 struct LyricsView: View {
     @Environment(AppModel.self) private var model
     @Binding var showSearch: Bool
+    @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
     @State private var userScrolledRecently = false
     @State private var scrollResetTask: Task<Void, Never>?
 
@@ -31,9 +32,10 @@ struct LyricsView: View {
     }
 
     private func currentLineIndex(in lines: [LyricLine], time: TimeInterval) -> Int? {
+        let offset = lyricsOffsetMs / 1000.0
         var result: Int?
         for (index, line) in lines.enumerated() {
-            if line.time <= time + 0.15 {
+            if line.time <= time + 0.15 - offset {
                 result = index
             } else {
                 break

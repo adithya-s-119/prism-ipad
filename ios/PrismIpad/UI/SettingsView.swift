@@ -8,6 +8,9 @@ struct SettingsView: View {
     @AppStorage("liquidGlassEnabled") private var liquidGlassEnabled = false
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
     @AppStorage("showHomeHistory") private var showHomeHistory = true
+    @AppStorage("autoplayEnabled") private var autoplayEnabled = true
+    @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
+    @AppStorage("accentColorName") private var accentColorName = "Purple"
     @AppStorage("contentLanguage") private var contentLanguage = "en"
     @AppStorage("regionCode") private var regionCode = "US"
 
@@ -34,9 +37,9 @@ struct SettingsView: View {
 
         var message: String {
             switch self {
-            case .history: return "Your recently played list on this iPad will be emptied."
-            case .likes: return "Liked songs saved on this iPad will be removed."
-            case .playlists: return "Every playlist saved on this iPad will be deleted."
+            case .history: return "Your recently played list and Replay play counts on this iPad will be cleared."
+            case .likes: return "Clears the liked songs saved on this iPad. YouTube Music likes are not changed and will sync back when signed in."
+            case .playlists: return "Removes the local playlist entries on this iPad. Copies already synced to YouTube Music stay in your account."
             }
         }
     }
@@ -97,20 +100,65 @@ struct SettingsView: View {
 
     private var accountCard: some View {
         card("Account") {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(model.isSignedIn ? Color.green : Color.secondary)
-                    .frame(width: 8, height: 8)
-                Text(model.isSignedIn ? "Signed in to YouTube Music" : "Signed out")
-                    .font(.subheadline.weight(.medium))
-            }
             if model.isSignedIn {
-                Button("Sign out", role: .destructive) {
-                    model.signOut()
-                    accountMessage = nil
+                HStack(spacing: 12) {
+                    if let url = model.account?.avatarURL {
+                        ArtworkView(url: url, size: 48, cornerRadius: 24)
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 42))
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.account?.name ?? "Signed in to YouTube Music")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text(model.account?.email ?? "YouTube Music account")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
                 }
-                .glassButtonStyle()
+                HStack(spacing: 12) {
+                    Button {
+                        accountMessage = nil
+                        Task { await model.syncLibrary() }
+                    } label: {
+                        if model.isSyncingLibrary {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                Text("Syncing…")
+                            }
+                        } else {
+                            Label("Sync Library Now", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .glassButtonStyle()
+                    .disabled(model.isSyncingLibrary)
+                    Button("Sign out", role: .destructive) {
+                        model.signOut()
+                        accountMessage = nil
+                    }
+                    .glassButtonStyle()
+                }
+                if let error = model.librarySyncError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else if let last = model.lastLibrarySync {
+                    Text("Last synced \(last.formatted(date: .abbreviated, time: .shortened)) · liked songs, playlists, albums and artists stay in sync with YouTube Music.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } else {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.secondary)
+                        .frame(width: 8, height: 8)
+                    Text("Signed out")
+                        .font(.subheadline.weight(.medium))
+                }
                 Button {
                     accountMessage = nil
                     showWebSignIn = true
@@ -120,7 +168,7 @@ struct SettingsView: View {
                 }
                 .glassButtonStyle(prominent: true)
             }
-            Text("Signs in on Google's own page and loads your YouTube Music playlists and liked music. Your password goes to Google; only the session cookies are kept, in this iPad's Keychain.")
+            Text("Signs in on Google's own page and loads your YouTube Music library. Liked songs, playlists, albums and artists sync both ways. Your password goes to Google; only the session cookies are kept, in this iPad's Keychain.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             DisclosureGroup("Advanced: paste a Cookie header", isExpanded: $showCookieFallback) {
@@ -173,7 +221,29 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            Text("Liquid Glass uses iPadOS 26 glass materials for the mini player, controls and panels. Theme changes the app's colors.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Accent color")
+                    .font(.subheadline)
+                HStack(spacing: 14) {
+                    ForEach(AccentPalette.options) { option in
+                        Button {
+                            accentColorName = option.name
+                        } label: {
+                            Circle()
+                                .fill(option.color)
+                                .frame(width: 28, height: 28)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.primary.opacity(accentColorName == option.name ? 0.9 : 0), lineWidth: 2)
+                                        .padding(-4)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(option.name)
+                    }
+                }
+            }
+            Text("Liquid Glass uses iPadOS 26 glass materials for the mini player, controls and panels. Theme changes the app's colors; Accent color tints controls and highlights.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -205,7 +275,8 @@ struct SettingsView: View {
                 .accessibilityLabel("Volume")
             }
             Toggle("Show recently played on Home", isOn: $showHomeHistory)
-            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume applies to Prism's playback and is remembered.")
+            Toggle("Autoplay radio when the queue ends", isOn: $autoplayEnabled)
+            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume applies to Prism's playback and is remembered. Autoplay adds similar songs from YouTube Music radio when the queue runs out.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -214,6 +285,25 @@ struct SettingsView: View {
     private var lyricsCard: some View {
         card("Lyrics") {
             Toggle("Synced lyrics", isOn: $lyricsEnabled)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Lyrics offset")
+                        .font(.subheadline)
+                    Text("Positive values show each line later; negative values show it earlier.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Stepper(value: $lyricsOffsetMs, in: -3000...3000, step: 250) {
+                    Text(String(format: "%+.2f s", lyricsOffsetMs / 1000.0))
+                        .font(.subheadline.monospacedDigit())
+                        .frame(minWidth: 64, alignment: .trailing)
+                }
+            }
+            if lyricsOffsetMs != 0 {
+                Button("Reset offset") { lyricsOffsetMs = 0 }
+                    .font(.caption.weight(.semibold))
+            }
             Text("Fetches time-synced lyrics from LRCLIB for the current track. Use “Search lyrics” in the player to pick a different match.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

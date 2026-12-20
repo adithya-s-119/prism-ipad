@@ -136,13 +136,227 @@ public actor InnerTubeClient {
     }
 
     public func browse(browseId: String) async throws -> CollectionPage {
-        let data = try await post(endpoint: "browse", body: ["browseId": browseId])
+        try await browse(browseId: browseId, params: nil)
+    }
+
+    public func browse(browseId: String, params: String?) async throws -> CollectionPage {
+        var body: [String: Any] = ["browseId": browseId]
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        let data = try await post(endpoint: "browse", body: body)
         return try InnerTubeParser.parseCollection(data)
     }
 
+    /// Loads a collection page and follows its continuation tokens (playlists, liked songs,
+    /// library lists) up to `maxPages`, merging rows in order.
+    func browseAll(browseId: String, params: String? = nil, maxPages: Int = 20) async throws -> CollectionPage {
+        let first = try await browse(browseId: browseId, params: params)
+        var title = first.title
+        var tracks = first.tracks
+        var albums = first.albums
+        var playlists = first.playlists
+        var artists = first.artists
+        var seenTracks = Set(tracks.map(\.videoId))
+        var seenAlbums = Set(albums.map(\.browseId))
+        var seenPlaylists = Set(playlists.map(\.id))
+        var seenArtists = Set(artists.map(\.browseId))
+        var seenTokens = Set<String>()
+        var token = first.continuation
+        var pages = 1
+        while let next = token, pages < maxPages, seenTokens.insert(next).inserted {
+            let data = try await post(endpoint: "browse", body: ["continuation": next])
+            let page = try InnerTubeParser.parseCollection(data)
+            if title.isEmpty || title == "Playlist" {
+                title = page.title
+            }
+            for track in page.tracks where seenTracks.insert(track.videoId).inserted {
+                tracks.append(track)
+            }
+            for album in page.albums where seenAlbums.insert(album.browseId).inserted {
+                albums.append(album)
+            }
+            for playlist in page.playlists where seenPlaylists.insert(playlist.id).inserted {
+                playlists.append(playlist)
+            }
+            for artist in page.artists where seenArtists.insert(artist.browseId).inserted {
+                artists.append(artist)
+            }
+            token = page.continuation
+            pages += 1
+        }
+        return CollectionPage(
+            title: title,
+            tracks: tracks,
+            albums: albums,
+            playlists: playlists,
+            artists: artists,
+            continuation: token
+        )
+    }
+
+    /// Likes or unlikes a video on the signed-in YouTube Music account. Caller must be signed in.
+    public func setLiked(videoId: String, liked: Bool) async throws {
+        let endpoint = liked ? "like/like" : "like/removelike"
+        _ = try await post(
+            endpoint: endpoint,
+            body: ["target": ["videoId": videoId]],
+            client: Self.webClient,
+            sendAuth: true
+        )
+    }
+
+    /// The signed-in account's liked songs ("Liked Music" playlist, `VLLM`), all pages.
+    public func likedSongs() async throws -> [Track] {
+        let page = try await browseAll(browseId: InnerTubeParser.likedSongsBrowseId, maxPages: 40)
+        return page.tracks
+    }
+
+    /// The signed-in account's YouTube Music library: playlists, saved albums and artists.
     public func library() async throws -> LibraryLanding {
-        let data = try await post(endpoint: "browse", body: ["browseId": "FEmusic_library_landing"])
-        return try InnerTubeParser.parseLibraryLanding(data)
+        let playlistsPage = try await browseAll(browseId: "FEmusic_liked_playlists", maxPages: 20)
+        let albumsPage = try? await browseAll(browseId: "FEmusic_liked_albums", maxPages: 20)
+        let subscribedArtists = try? await browseAll(browseId: "FEmusic_library_corpus_artists", maxPages: 8)
+        let trackArtists = try? await browseAll(browseId: "FEmusic_library_corpus_track_artists", maxPages: 8)
+        var artists: [ArtistSummary] = []
+        var seenArtists = Set<String>()
+        for artist in (subscribedArtists?.artists ?? []) + (trackArtists?.artists ?? [])
+        where seenArtists.insert(artist.browseId).inserted {
+            artists.append(artist)
+        }
+        return LibraryLanding(
+            playlists: playlistsPage.playlists,
+            likedSongsBrowseId: InnerTubeParser.likedSongsBrowseId,
+            albums: albumsPage?.albums ?? [],
+            artists: artists
+        )
+    }
+
+    /// Name, email and avatar of the signed-in account.
+    public func accountInfo() async throws -> AccountInfo? {
+        let data = try await post(endpoint: "account/account_menu", body: [:])
+        return InnerTubeParser.parseAccountInfo(data)
+    }
+
+    // MARK: - Explore, radio, suggestions
+
+    public func explore() async throws -> HomeFeed {
+        let data = try await post(
+            endpoint: "browse",
+            body: ["browseId": "FEmusic_explore"],
+            client: Self.webClient,
+            sendAuth: false
+        )
+        return try InnerTubeParser.parseHome(data)
+    }
+
+    public func moodsAndGenres() async throws -> HomeFeed {
+        let data = try await post(
+            endpoint: "browse",
+            body: ["browseId": "FEmusic_moods_and_genres"],
+            client: Self.webClient,
+            sendAuth: false
+        )
+        return try InnerTubeParser.parseHome(data)
+    }
+
+    public func searchSuggestions(query: String) async throws -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let data = try await post(
+            endpoint: "music/get_search_suggestions",
+            body: ["input": trimmed],
+            client: Self.webClient,
+            sendAuth: false
+        )
+        return InnerTubeParser.parseSearchSuggestions(data)
+    }
+
+    /// YouTube Music's radio/mix queue seeded from `videoId` (full playlist panel).
+    public func radio(videoId: String) async throws -> RadioQueue {
+        let body: [String: Any] = [
+            "videoId": videoId,
+            "playlistId": "RDAMVM\(videoId)",
+            "isAudioOnly": true,
+            "enablePersistentPlaylistPanel": true,
+            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+        ]
+        let data = try await post(endpoint: "next", body: body, client: Self.webClient, sendAuth: false)
+        return InnerTubeParser.parseRadio(data)
+    }
+
+    // MARK: - Playlist mutations (signed in)
+
+    static func rawPlaylistId(_ id: String) -> String {
+        id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+    }
+
+    static func ensurePlaylistEditSucceeded(_ data: Data) throws {
+        guard let root = try? InnerTubeParser.jsonObject(data) else { return }
+        if let status = root["status"] as? String, status != "STATUS_SUCCEEDED" {
+            throw InnerTubeError.badResponse
+        }
+    }
+
+    /// Creates a playlist (optionally seeded with songs) and returns YouTube's playlist id.
+    public func createPlaylist(
+        title: String,
+        videoIds: [String] = [],
+        description: String = "",
+        privacy: String = "PRIVATE"
+    ) async throws -> String {
+        let data = try await post(endpoint: "playlist/create", body: [
+            "title": title,
+            "description": description,
+            "privacyStatus": privacy,
+            "videoIds": videoIds
+        ])
+        guard let root = try? InnerTubeParser.jsonObject(data),
+              let id = root["playlistId"] as? String,
+              !id.isEmpty else {
+            throw InnerTubeError.badResponse
+        }
+        return id
+    }
+
+    public func addToPlaylist(playlistId: String, videoId: String) async throws {
+        let data = try await post(endpoint: "browse/edit_playlist", body: [
+            "playlistId": Self.rawPlaylistId(playlistId),
+            "actions": [[
+                "action": "ACTION_ADD_VIDEO",
+                "addedVideoId": videoId,
+                "dedupeOption": "DEDUPE_OPTION_SKIP"
+            ]]
+        ])
+        try Self.ensurePlaylistEditSucceeded(data)
+    }
+
+    public func removeFromPlaylist(playlistId: String, videoId: String) async throws {
+        let data = try await post(endpoint: "browse/edit_playlist", body: [
+            "playlistId": Self.rawPlaylistId(playlistId),
+            "actions": [[
+                "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+                "removedVideoId": videoId
+            ]]
+        ])
+        try Self.ensurePlaylistEditSucceeded(data)
+    }
+
+    public func renamePlaylist(playlistId: String, title: String) async throws {
+        let data = try await post(endpoint: "browse/edit_playlist", body: [
+            "playlistId": Self.rawPlaylistId(playlistId),
+            "actions": [[
+                "action": "ACTION_SET_PLAYLIST_NAME",
+                "playlistName": title
+            ]]
+        ])
+        try Self.ensurePlaylistEditSucceeded(data)
+    }
+
+    public func deletePlaylist(playlistId: String) async throws {
+        _ = try await post(endpoint: "playlist/delete", body: [
+            "playlistId": Self.rawPlaylistId(playlistId)
+        ])
     }
 
     public func player(videoId: String) async throws -> PlayerInfo {
@@ -155,7 +369,7 @@ public actor InnerTubeClient {
                 var client = Self.visionOSClient
                 client["visitorData"] = visitor
                 do {
-                    let data = try await post(endpoint: "player", body: body, client: client)
+                    let data = try await post(endpoint: "player", body: body, client: client, sendAuth: false)
                     let info = try InnerTubeParser.parsePlayer(data)
                     if !info.formats.isEmpty {
                         return info
@@ -167,10 +381,10 @@ public actor InnerTubeClient {
             }
         }
 
-        // Fallback: IOS / ANDROID_VR direct URLs.
+        // Fallback: IOS / ANDROID_VR direct URLs (anonymous requests, like the primary path).
         for client in Self.playerClients {
             do {
-                let data = try await post(endpoint: "player", body: body, client: client)
+                let data = try await post(endpoint: "player", body: body, client: client, sendAuth: false)
                 let info = try InnerTubeParser.parsePlayer(data)
                 if !info.formats.isEmpty {
                     return info
@@ -188,7 +402,12 @@ public actor InnerTubeClient {
         if !forceRefresh, let visitorData, !visitorData.isEmpty {
             return visitorData
         }
-        guard let data = try? await post(endpoint: "browse", body: ["browseId": "FEmusic_home"], client: Self.webClient),
+        guard let data = try? await post(
+            endpoint: "browse",
+            body: ["browseId": "FEmusic_home"],
+            client: Self.webClient,
+            sendAuth: false
+        ),
               let root = try? InnerTubeParser.jsonObject(data),
               let context = root["responseContext"] as? [String: Any],
               let value = context["visitorData"] as? String,
@@ -202,10 +421,13 @@ public actor InnerTubeClient {
     // MARK: - Transport
 
     func post(endpoint: String, body: [String: Any]) async throws -> Data {
-        try await post(endpoint: endpoint, body: body, client: Self.webClient)
+        try await post(endpoint: endpoint, body: body, client: Self.webClient, sendAuth: true)
     }
 
-    func post(endpoint: String, body: [String: Any], client: [String: Any]) async throws -> Data {
+    /// `sendAuth` attaches the signed-in Cookie and SAPISIDHASH Authorization headers. Player
+    /// requests use `false`: mixing web account credentials with the mobile player client
+    /// contexts (VISIONOS/IOS) makes YouTube answer HTTP 400, and public streams don't need them.
+    func post(endpoint: String, body: [String: Any], client: [String: Any], sendAuth: Bool = true) async throws -> Data {
         var components = URLComponents(string: "https://music.youtube.com/youtubei/v1/\(endpoint)")!
         components.queryItems = [
             URLQueryItem(name: "prettyPrint", value: "false"),
@@ -223,7 +445,7 @@ public actor InnerTubeClient {
         let clientName = client["clientName"] as? String
         let headerUserAgent = clientName == "VISIONOS" ? Self.visionOSUserAgent : Self.userAgent
         request.setValue(headerUserAgent, forHTTPHeaderField: "User-Agent")
-        if let cookie = cookie(), let normalized = CookieHeader.normalize(cookie) {
+        if sendAuth, let cookie = cookie(), let normalized = CookieHeader.normalize(cookie) {
             request.setValue(normalized, forHTTPHeaderField: "Cookie")
             if let auth = Self.sapisidHash(cookieHeader: normalized) {
                 request.setValue(auth, forHTTPHeaderField: "Authorization")

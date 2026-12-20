@@ -49,8 +49,15 @@ struct ShelfView: View {
             }
             .buttonStyle(.plain)
         case .playlist(let playlist):
-            NavigationLink(value: CollectionRoute(browseId: playlist.id, title: playlist.title)) {
+            NavigationLink(
+                value: CollectionRoute(browseId: playlist.id, title: playlist.title, params: playlist.params)
+            ) {
                 cardLabel(title: playlist.title, subtitle: playlist.author ?? "Playlist", url: playlist.thumbnailURL)
+            }
+            .buttonStyle(.plain)
+        case .link(let title, let browseId, let params):
+            NavigationLink(value: CollectionRoute(browseId: browseId, title: title, params: params)) {
+                cardLabel(title: title, subtitle: "Browse", url: nil)
             }
             .buttonStyle(.plain)
         }

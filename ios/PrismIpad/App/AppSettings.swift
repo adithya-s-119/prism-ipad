@@ -30,6 +30,28 @@ struct Option: Identifiable, Hashable {
     var id: String { code }
 }
 
+struct AccentOption: Identifiable, Hashable {
+    let name: String
+    let color: Color
+    var id: String { name }
+}
+
+enum AccentPalette {
+    static let options: [AccentOption] = [
+        AccentOption(name: "Purple", color: .purple),
+        AccentOption(name: "Pink", color: .pink),
+        AccentOption(name: "Blue", color: .blue),
+        AccentOption(name: "Teal", color: .teal),
+        AccentOption(name: "Orange", color: .orange),
+        AccentOption(name: "Red", color: .red),
+        AccentOption(name: "Indigo", color: .indigo)
+    ]
+
+    static func color(named name: String) -> Color {
+        options.first { $0.name == name }?.color ?? .purple
+    }
+}
+
 enum SettingsCatalog {
     static let languages: [Option] = [
         Option(code: "en", name: "English"),

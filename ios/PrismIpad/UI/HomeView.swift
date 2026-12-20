@@ -41,8 +41,9 @@ struct HomeView: View {
             }
             .navigationTitle("Home")
             .navigationDestination(for: CollectionRoute.self) { route in
-                CollectionView(browseId: route.browseId, fallbackTitle: route.title)
+                CollectionView(browseId: route.browseId, fallbackTitle: route.title, params: route.params)
             }
+            .refreshable { await load() }
             .task { await load() }
         }
     }
@@ -53,7 +54,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Search YouTube Music")
                     .font(.title2.weight(.semibold))
-                Text("Sign in from Settings with a cookie to load your feed. Until then, search for anything or pick up from your history.")
+                Text("Sign in from Settings with Google to load your YouTube Music feed. Until then, search for anything or pick up from your history.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

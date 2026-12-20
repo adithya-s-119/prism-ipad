@@ -1,26 +1,53 @@
 import SwiftUI
 import PrismKit
 
+private enum SearchFilter: String, CaseIterable, Identifiable {
+    case all
+    case songs
+    case albums
+    case artists
+    case playlists
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .songs: return "Songs"
+        case .albums: return "Albums"
+        case .artists: return "Artists"
+        case .playlists: return "Playlists"
+        }
+    }
+}
+
 struct SearchView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("recentSearchQueries") private var recentSearchesJSON = "[]"
     @State private var query = ""
     @State private var results: SearchResults?
     @State private var isSearching = false
     @State private var errorText: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var suggestionTask: Task<Void, Never>?
+    @State private var suggestions: [String] = []
+    @State private var filter: SearchFilter = .all
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     searchBar
+                    if !suggestions.isEmpty {
+                        suggestionChips
+                    }
                     content
                 }
                 .padding(.vertical, 14)
             }
             .navigationTitle("Search")
             .navigationDestination(for: CollectionRoute.self) { route in
-                CollectionView(browseId: route.browseId, fallbackTitle: route.title)
+                CollectionView(browseId: route.browseId, fallbackTitle: route.title, params: route.params)
             }
         }
     }
@@ -33,15 +60,15 @@ struct SearchView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-                .onSubmit { scheduleSearch(immediate: true) }
+                .onSubmit {
+                    recordRecent(query)
+                    scheduleSearch(immediate: true)
+                }
             if isSearching {
                 ProgressView()
             } else if !query.isEmpty {
                 Button {
-                    searchTask?.cancel()
-                    query = ""
-                    results = nil
-                    errorText = nil
+                    resetSearch()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
@@ -56,12 +83,41 @@ struct SearchView: View {
         .onChange(of: query) { _, newValue in
             if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchTask?.cancel()
+                suggestionTask?.cancel()
                 results = nil
                 errorText = nil
                 isSearching = false
+                suggestions = []
+                filter = .all
             } else {
                 scheduleSearch(immediate: false)
             }
+        }
+    }
+
+    private var suggestionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(suggestions, id: \.self) { suggestion in
+                    Button {
+                        recordRecent(suggestion)
+                        suggestions = []
+                        query = suggestion
+                        filter = .all
+                        scheduleSearch(immediate: true)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption2)
+                            Text(suggestion)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                        }
+                    }
+                    .glassButtonStyle()
+                }
+            }
+            .padding(.horizontal, 20)
         }
     }
 
@@ -79,20 +135,26 @@ struct SearchView: View {
             .padding(.top, 40)
             .padding(.horizontal, 24)
         } else if let results {
-            if results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty && results.playlists.isEmpty && !isSearching {
+            filterBar
+            let isEmpty = results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty && results.playlists.isEmpty
+            let showSongs = (filter == .all || filter == .songs) && !results.songs.isEmpty
+            let showAlbums = (filter == .all || filter == .albums) && !results.albums.isEmpty
+            let showArtists = (filter == .all || filter == .artists) && !results.artists.isEmpty
+            let showPlaylists = (filter == .all || filter == .playlists) && !results.playlists.isEmpty
+            if isEmpty && !isSearching {
                 Text("No results for \"\(query)\"")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
             }
-            if !results.songs.isEmpty {
+            if showSongs {
                 sectionTitle("Songs")
                 ForEach(results.songs) { track in
                     TrackRow(track: track, tracks: results.songs)
                         .padding(.horizontal, 20)
                 }
             }
-            if !results.albums.isEmpty {
+            if showAlbums {
                 sectionTitle("Albums")
                 cardGrid {
                     ForEach(results.albums) { album in
@@ -103,7 +165,7 @@ struct SearchView: View {
                     }
                 }
             }
-            if !results.artists.isEmpty {
+            if showArtists {
                 sectionTitle("Artists")
                 cardGrid {
                     ForEach(results.artists) { artist in
@@ -114,11 +176,13 @@ struct SearchView: View {
                     }
                 }
             }
-            if !results.playlists.isEmpty {
+            if showPlaylists {
                 sectionTitle("Playlists")
                 cardGrid {
                     ForEach(results.playlists) { playlist in
-                        NavigationLink(value: CollectionRoute(browseId: playlist.id, title: playlist.title)) {
+                        NavigationLink(
+                            value: CollectionRoute(browseId: playlist.id, title: playlist.title, params: playlist.params)
+                        ) {
                             SearchCard(title: playlist.title, subtitle: playlist.author ?? "Playlist", url: playlist.thumbnailURL)
                         }
                         .buttonStyle(.plain)
@@ -126,12 +190,75 @@ struct SearchView: View {
                 }
             }
         } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Text("Search YouTube Music for songs, albums, artists and playlists.")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            if recentSearches.isEmpty {
+                Text("Search YouTube Music for songs, albums, artists and playlists.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 60)
+                    .padding(.horizontal, 30)
+            } else {
+                HStack {
+                    Text("Recent searches")
+                        .font(.title3.weight(.semibold))
+                    Spacer()
+                    Button("Clear") { recentSearchesJSON = "[]" }
+                        .font(.subheadline)
+                }
+                .padding(.horizontal, 20)
+                ForEach(recentSearches, id: \.self) { recent in
+                    Button {
+                        suggestions = []
+                        query = recent
+                        filter = .all
+                        scheduleSearch(immediate: true)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "clock")
+                                .foregroundStyle(.secondary)
+                            Text(recent)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "arrow.up.left")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else if isSearching || results == nil {
+            ProgressView()
                 .frame(maxWidth: .infinity)
-                .padding(.top, 60)
-                .padding(.horizontal, 30)
+                .padding(.top, 40)
+        }
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SearchFilter.allCases) { option in
+                    Button {
+                        filter = option
+                    } label: {
+                        Text(option.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(filter == option ? Color.white : Color.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                filter == option ? Color.accentColor : Color.primary.opacity(0.08),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
         }
     }
 
@@ -153,13 +280,59 @@ struct SearchView: View {
         .padding(.horizontal, 20)
     }
 
+    private var recentSearches: [String] {
+        guard let data = recentSearchesJSON.data(using: .utf8),
+              let list = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    private func recordRecent(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var list = recentSearches.filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+        list.insert(trimmed, at: 0)
+        if list.count > 10 {
+            list = Array(list.prefix(10))
+        }
+        if let data = try? JSONEncoder().encode(list), let json = String(data: data, encoding: .utf8) {
+            recentSearchesJSON = json
+        }
+    }
+
+    private func resetSearch() {
+        searchTask?.cancel()
+        suggestionTask?.cancel()
+        query = ""
+        results = nil
+        errorText = nil
+        isSearching = false
+        suggestions = []
+        filter = .all
+    }
+
     private func scheduleSearch(immediate: Bool) {
         searchTask?.cancel()
+        suggestionTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             results = nil
             isSearching = false
+            suggestions = []
+            errorText = nil
             return
+        }
+        if immediate {
+            suggestions = []
+        } else {
+            suggestionTask = Task {
+                try? await Task.sleep(for: .milliseconds(220))
+                guard !Task.isCancelled else { return }
+                let fetched = (try? await model.client.searchSuggestions(query: trimmed)) ?? []
+                guard !Task.isCancelled else { return }
+                suggestions = fetched
+            }
         }
         isSearching = true
         errorText = nil

@@ -6,6 +6,9 @@ struct PlaylistDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let playlistID: UUID
 
+    @State private var showRename = false
+    @State private var renameText = ""
+
     var body: some View {
         Group {
             if let playlist {
@@ -17,18 +20,23 @@ struct PlaylistDetailView: View {
                     )
                 } else {
                     List {
-                        ForEach(playlist.tracks) { track in
-                            TrackRow(track: track, tracks: playlist.tracks)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparatorTint(.white.opacity(0.12))
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        model.library.removeTrack(videoId: track.videoId, fromPlaylist: playlistID)
-                                        model.touchLibrary()
-                                    } label: {
-                                        Label("Remove", systemImage: "trash")
+                        Section {
+                            ForEach(playlist.tracks) { track in
+                                TrackRow(track: track, tracks: playlist.tracks)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparatorTint(.white.opacity(0.12))
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                        Button(role: .destructive) {
+                                            model.removeTrack(videoId: track.videoId, fromLocalPlaylist: playlistID)
+                                        } label: {
+                                            Label("Remove", systemImage: "trash")
+                                        }
                                     }
-                                }
+                            }
+                        } footer: {
+                            Text(playlist.remoteId != nil ? "Synced to YouTube Music" : "Saved on this iPad")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .listStyle(.plain)
@@ -50,11 +58,17 @@ struct PlaylistDetailView: View {
                 }
                 .accessibilityLabel("Back")
             }
-            if playlist != nil {
-                ToolbarItem(placement: .topBarTrailing) {
+            if let playlist {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        renameText = playlist.name
+                        showRename = true
+                    } label: {
+                        Image(systemName: "pencil")
+                    }
+                    .accessibilityLabel("Rename Playlist")
                     Button(role: .destructive) {
-                        model.library.deletePlaylist(playlistID)
-                        model.touchLibrary()
+                        model.deleteLocalPlaylist(playlistID)
                         dismiss()
                     } label: {
                         Image(systemName: "trash")
@@ -62,6 +76,13 @@ struct PlaylistDetailView: View {
                     .accessibilityLabel("Delete Playlist")
                 }
             }
+        }
+        .alert("Rename Playlist", isPresented: $showRename) {
+            TextField("Playlist name", text: $renameText)
+            Button("Save") {
+                model.renameLocalPlaylist(playlistID, name: renameText)
+            }
+            Button("Cancel", role: .cancel) {}
         }
     }
 

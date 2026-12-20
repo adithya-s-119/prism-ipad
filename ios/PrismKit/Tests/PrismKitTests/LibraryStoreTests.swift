@@ -104,6 +104,92 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.snapshot.playlists.isEmpty)
     }
 
+    func testRemoteLikeSyncMergesAndReturnsLocalOnly() {
+        let fileURL = tempFileURL()
+        let store = LibraryStore(fileURL: fileURL)
+        let localOnly = track("local1", title: "Local One")
+        let remoteKept = track("remote2", title: "Remote Two")
+        let unlikedElsewhere = track("remote3", title: "Remote Three")
+        store.toggleLike(localOnly)
+        store.toggleLike(remoteKept)
+        store.toggleLike(unlikedElsewhere)
+        // Simulate a previous sync that knew remote2 and remote3 were on YouTube.
+        store.markYouTubeLike(videoId: "remote2", liked: true)
+        store.markYouTubeLike(videoId: "remote3", liked: true)
+
+        let remoteNow = [track("remote4", title: "Remote Four"), remoteKept]
+        let pending = store.applyRemoteLikes(remoteTracks: remoteNow)
+
+        // local1 was never synced → pending upload; remote3 was unliked elsewhere → removed.
+        XCTAssertEqual(pending, ["local1"])
+        let ids = store.snapshot.likedTracks.map(\.videoId)
+        XCTAssertTrue(ids.contains("local1"))
+        XCTAssertTrue(ids.contains("remote4"))
+        XCTAssertTrue(ids.contains("remote2"))
+        XCTAssertFalse(ids.contains("remote3"))
+        XCTAssertEqual(Set(store.snapshot.youTubeLikedIds), ["remote4", "remote2"])
+
+        // After the push succeeds, the local-only like is no longer pending.
+        store.markYouTubeLike(videoId: "local1", liked: true)
+        XCTAssertEqual(store.applyRemoteLikes(remoteTracks: remoteNow + [localOnly]), [])
+    }
+
+    func testPlayCountsAndTopLists() {
+        let store = LibraryStore(fileURL: tempFileURL())
+        let a = Track(videoId: "a", title: "A", artist: "Singer One")
+        let b = Track(videoId: "b", title: "B", artist: "Singer Two")
+        let c = Track(videoId: "c", title: "C", artist: "Singer One")
+        store.recordPlay(a)
+        store.recordPlay(a)
+        store.recordPlay(a)
+        store.recordPlay(b)
+        store.recordPlay(b)
+        store.recordPlay(c)
+        XCTAssertEqual(store.totalPlays, 6)
+
+        let top = store.topTracks(limit: 2)
+        XCTAssertEqual(top.map(\.track.videoId), ["a", "b"])
+        XCTAssertEqual(top.map(\.count), [3, 2])
+
+        let artists = store.topArtists(limit: 2)
+        XCTAssertEqual(artists.first?.name, "Singer One")
+        XCTAssertEqual(artists.first?.count, 4)
+        XCTAssertEqual(artists.last?.name, "Singer Two")
+
+        store.clearHistory()
+        XCTAssertEqual(store.totalPlays, 0)
+        XCTAssertTrue(store.topTracks().isEmpty)
+    }
+
+    func testPlaylistLinkAndRenamePersist() {
+        let fileURL = tempFileURL()
+        let store = LibraryStore(fileURL: fileURL)
+        let playlist = store.createPlaylist(named: "Mix")
+        store.linkPlaylist(playlist.id, remoteId: "VLPLxyz")
+        store.renamePlaylist(playlist.id, name: "Road Mix")
+        let reloaded = LibraryStore(fileURL: fileURL)
+        let saved = reloaded.snapshot.playlists.first
+        XCTAssertEqual(saved?.name, "Road Mix")
+        XCTAssertEqual(saved?.remoteId, "VLPLxyz")
+    }
+
+    func testLegacySnapshotDecodesWithDefaults() throws {
+        let fileURL = tempFileURL()
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let legacy = """
+        {"likedTracks":[],"playlists":[{"id":"\(UUID().uuidString)","name":"Old","tracks":[]}],"history":[]}
+        """
+        try Data(legacy.utf8).write(to: fileURL)
+        let store = LibraryStore(fileURL: fileURL)
+        XCTAssertEqual(store.snapshot.playlists.first?.name, "Old")
+        XCTAssertNil(store.snapshot.playlists.first?.remoteId)
+        XCTAssertTrue(store.snapshot.youTubeLikedIds.isEmpty)
+        XCTAssertTrue(store.snapshot.playCounts.isEmpty)
+    }
+
     func testCorruptFileLoadsEmpty() throws {
         let fileURL = tempFileURL()
         try FileManager.default.createDirectory(

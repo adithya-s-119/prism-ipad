@@ -54,6 +54,11 @@ struct TrackRow: View {
                 Label(isLiked ? "Unlike" : "Like", systemImage: isLiked ? "heart.slash" : "heart")
             }
             Button {
+                Task { await model.player.playRadio(for: track) }
+            } label: {
+                Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
+            }
+            Button {
                 model.player.playNext(track)
             } label: {
                 Label("Play Next", systemImage: "arrow.uturn.forward")
@@ -63,16 +68,33 @@ struct TrackRow: View {
             } label: {
                 Label("Add to Queue", systemImage: "plus.circle")
             }
-            if !model.library.snapshot.playlists.isEmpty {
+            if !localPlaylists.isEmpty || !remotePlaylists.isEmpty {
                 Menu {
-                    ForEach(model.library.snapshot.playlists) { playlist in
-                        Button(playlist.name) {
-                            model.library.add(track, toPlaylist: playlist.id)
-                            model.touchLibrary()
+                    if !localPlaylists.isEmpty {
+                        Section("This iPad") {
+                            ForEach(localPlaylists) { playlist in
+                                Button(playlist.name) {
+                                    model.addTrack(track, toLocalPlaylist: playlist.id)
+                                }
+                            }
+                        }
+                    }
+                    if !remotePlaylists.isEmpty {
+                        Section("YouTube Music") {
+                            ForEach(remotePlaylists) { playlist in
+                                Button(playlist.title) {
+                                    Task { await model.addTrack(track, toRemotePlaylist: playlist.id) }
+                                }
+                            }
                         }
                     }
                 } label: {
                     Label("Add to Playlist", systemImage: "text.badge.plus")
+                }
+            }
+            if let url = URL(string: "https://music.youtube.com/watch?v=\(track.videoId)") {
+                ShareLink(item: url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
             }
         }
@@ -81,6 +103,15 @@ struct TrackRow: View {
     private var isLiked: Bool {
         _ = model.libraryRevision
         return model.library.isLiked(track.videoId)
+    }
+
+    private var localPlaylists: [LocalPlaylist] {
+        _ = model.libraryRevision
+        return model.library.snapshot.playlists
+    }
+
+    private var remotePlaylists: [PlaylistSummary] {
+        model.remotePlaylists
     }
 
     static func format(_ seconds: Int) -> String {

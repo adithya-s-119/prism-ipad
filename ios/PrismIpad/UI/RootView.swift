@@ -2,8 +2,10 @@ import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case home
+    case explore
     case search
     case library
+    case replay
     case settings
 
     var id: String { rawValue }
@@ -11,8 +13,10 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: return "Home"
+        case .explore: return "Explore"
         case .search: return "Search"
         case .library: return "Library"
+        case .replay: return "Replay"
         case .settings: return "Settings"
         }
     }
@@ -20,8 +24,10 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .home: return "house"
+        case .explore: return "square.grid.2x2"
         case .search: return "magnifyingglass"
         case .library: return "music.note.list"
+        case .replay: return "chart.bar.xaxis"
         case .settings: return "gearshape"
         }
     }
@@ -76,6 +82,7 @@ struct PrismBackground: View {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
+    @AppStorage("accentColorName") private var accentColorName = "Purple"
     @State private var selection: SidebarSection? = .home
     @State private var showNowPlaying = false
 
@@ -107,6 +114,7 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
+        .tint(AccentPalette.color(named: accentColorName))
         .preferredColorScheme(ThemeMode(rawValue: themeMode)?.colorScheme)
     }
 
@@ -115,10 +123,14 @@ struct RootView: View {
         switch selection ?? .home {
         case .home:
             HomeView()
+        case .explore:
+            ExploreView()
         case .search:
             SearchView()
         case .library:
             LibraryView()
+        case .replay:
+            ReplayView()
         case .settings:
             SettingsView()
         }

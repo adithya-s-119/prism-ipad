@@ -41,7 +41,7 @@ struct QueueView: View {
                         label("Now Playing")
                         queueRow(current, highlighted: true)
                     }
-                    label("Up Next")
+                    upNextHeader
                     ForEach(next, id: \.offset) { entry in
                         Button {
                             Task { await model.player.jump(to: entry.offset) }
@@ -49,6 +49,13 @@ struct QueueView: View {
                             queueRow(entry.element, highlighted: false)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                model.player.removeFromQueue(at: entry.offset)
+                            } label: {
+                                Label("Remove from Queue", systemImage: "trash")
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -64,6 +71,21 @@ struct QueueView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.top, 4)
+    }
+
+    private var upNextHeader: some View {
+        HStack {
+            Text("Up Next")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Clear") {
+                model.player.clearUpcoming()
+            }
+            .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
     }
 
     private func queueRow(_ track: Track, highlighted: Bool) -> some View {
