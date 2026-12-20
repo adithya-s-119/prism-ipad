@@ -65,7 +65,7 @@ final class QueueTests: XCTestCase {
         XCTAssertNil(queue.previous())
         XCTAssertEqual(queue.currentIndex, 0)
 
-        queue.currentIndex = 1
+        _ = queue.jump(to: 1)
         queue.repeatMode = .one
         XCTAssertEqual(queue.previous()?.videoId, "b")
         XCTAssertEqual(queue.currentIndex, 1)
