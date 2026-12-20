@@ -1,0 +1,10 @@
+# Upstream reference clone (never pushed)
+/upstream/
+
+# Build output / local tooling
+/build/
+/DerivedData/
+/.DS_Store
+*.xcuserstate
+xcuserdata/
+.swiftpm/
