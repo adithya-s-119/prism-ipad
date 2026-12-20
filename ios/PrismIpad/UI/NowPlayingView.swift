@@ -29,19 +29,17 @@ struct NowPlayingView: View {
                 .allowsHitTesting(false)
             GeometryReader { proxy in
                 if let track = model.player.currentTrack {
+                    let isPortrait = proxy.size.width < proxy.size.height
                     VStack(spacing: 0) {
                         topBar
-                        HStack(alignment: .center, spacing: 28) {
-                            leftColumn(track: track, size: proxy.size)
-                            if model.player.lyricsEnabled {
-                                rightColumn(track: track)
-                            }
+                        if isPortrait {
+                            portraitLayout(track: track, size: proxy.size)
+                        } else {
+                            landscapeLayout(track: track, size: proxy.size)
                         }
-                        .padding(.horizontal, 28)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                        .animation(.easeInOut(duration: 0.25), value: model.player.lyricsEnabled)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                    .animation(.easeInOut(duration: 0.25), value: model.player.lyricsEnabled)
                 } else {
                     VStack(spacing: 16) {
                         Text("Nothing playing")
@@ -94,21 +92,26 @@ struct NowPlayingView: View {
     // MARK: - Top bar
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                dismiss()
-            } label: {
-                Label("Back", systemImage: "chevron.down")
-                    .font(.subheadline.weight(.semibold))
-                    .labelStyle(.titleAndIcon)
+        ZStack {
+            Capsule()
+                .fill(Color.primary.opacity(0.35))
+                .frame(width: 38, height: 5)
+            HStack {
+                Button {
+                    dismiss()
+                } label: {
+                    Label("Back", systemImage: "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .labelStyle(.titleAndIcon)
+                }
+                .glassButtonStyle()
+                .accessibilityLabel("Back")
+                Spacer(minLength: 8)
             }
-            .glassButtonStyle()
-            .accessibilityLabel("Back")
-            Spacer(minLength: 8)
         }
         .padding(.horizontal, 24)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 24)
@@ -120,23 +123,123 @@ struct NowPlayingView: View {
         )
     }
 
-    // MARK: - Left column
+    // MARK: - Layouts
 
-    private func leftColumn(track: Track, size: CGSize) -> some View {
-        let leftWidth = min(max(size.width * 0.34, 274), 440)
-        let availableHeight = max(size.height - 96, 420)
-        let artSize = min(leftWidth, max(availableHeight * 0.45, 150))
+    @ViewBuilder
+    private func portraitLayout(track: Track, size: CGSize) -> some View {
+        let contentWidth = min(size.width - 48, 640)
+        if model.player.lyricsEnabled {
+            // Portrait with lyrics: compact song header, big lyrics in the middle, controls at the bottom.
+            VStack(spacing: 0) {
+                portraitHeader(track: track)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
+                lyricsArea(track: track)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 16)
+                VStack(spacing: 10) {
+                    if let error = model.player.errorMessage {
+                        errorBanner(error)
+                    }
+                    if model.player.isLoading {
+                        loadingRow
+                    }
+                    if model.player.sleepTimerEndsAt != nil || model.player.stopAfterCurrentTrack {
+                        sleepStatusRow
+                    }
+                    progressSection
+                        .frame(width: contentWidth)
+                    transportRow
+                        .frame(width: contentWidth)
+                    volumeRow
+                        .frame(maxWidth: min(contentWidth, 420))
+                    portraitUtilityRow(width: contentWidth)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
+            }
+        } else {
+            // Portrait without lyrics: the cover and player controls fill the whole screen.
+            let artSize = min(contentWidth, max(size.height * 0.52, 200))
+            VStack(spacing: 0) {
+                Spacer(minLength: 6)
+                ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: artSize, cornerRadius: 18)
+                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.22), radius: 34, y: 16)
+                    .padding(.bottom, 18)
+                titleRow(track: track, width: contentWidth)
+                    .padding(.bottom, 10)
+                if let error = model.player.errorMessage {
+                    errorBanner(error)
+                        .padding(.bottom, 8)
+                }
+                if model.player.isLoading {
+                    loadingRow
+                        .padding(.bottom, 6)
+                }
+                if model.player.sleepTimerEndsAt != nil || model.player.stopAfterCurrentTrack {
+                    sleepStatusRow
+                        .padding(.bottom, 6)
+                }
+                progressSection
+                    .frame(width: contentWidth)
+                    .padding(.bottom, 10)
+                transportRow
+                    .frame(width: contentWidth)
+                    .padding(.bottom, 14)
+                volumeRow
+                    .frame(maxWidth: min(contentWidth, 420))
+                    .padding(.bottom, 14)
+                portraitUtilityRow(width: contentWidth)
+                    .padding(.bottom, 8)
+                Spacer(minLength: 6)
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func landscapeLayout(track: Track, size: CGSize) -> some View {
+        if model.player.lyricsEnabled {
+            let leftWidth = min(max(size.width * 0.35, 280), 440)
+            let artSize = min(leftWidth, max(size.height * 0.50, 180))
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 32) {
+                    playerColumn(track: track, width: leftWidth, artSize: artSize)
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(.horizontal, 32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                landscapeUtilityBar
+            }
+        } else {
+            let width = min(max(size.width * 0.42, 320), 560)
+            let artSize = min(width, max(size.height * 0.50, 200))
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                playerColumn(track: track, width: width, artSize: artSize)
+                Spacer(minLength: 0)
+                landscapeUtilityBar
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func playerColumn(track: Track, width: CGFloat, artSize: CGFloat) -> some View {
         let artworkURL = model.resolvedArtworkURL ?? track.thumbnailURL
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
-            ArtworkView(url: artworkURL, size: artSize, cornerRadius: 12)
+            ArtworkView(url: artworkURL, size: artSize, cornerRadius: 14)
                 .shadow(
                     color: .black.opacity(colorScheme == .dark ? 0.55 : 0.22),
                     radius: 34,
                     y: 16
                 )
-                .padding(.bottom, 14)
-            titleRow(track: track, width: leftWidth)
+                .padding(.bottom, 16)
+            titleRow(track: track, width: width)
                 .padding(.bottom, 10)
             if let error = model.player.errorMessage {
                 errorBanner(error)
@@ -151,19 +254,54 @@ struct NowPlayingView: View {
                     .padding(.bottom, 6)
             }
             progressSection
-                .frame(width: leftWidth)
+                .frame(width: width)
                 .padding(.bottom, 8)
             transportRow
-                .frame(width: leftWidth)
+                .frame(width: width)
                 .padding(.bottom, 12)
             volumeRow
-                .frame(maxWidth: min(leftWidth, 330))
-                .padding(.bottom, 10)
-            utilityRow
-                .frame(width: leftWidth)
+                .frame(maxWidth: min(width, 340))
             Spacer(minLength: 0)
         }
-        .frame(width: leftWidth)
+        .frame(width: width)
+    }
+
+    private func portraitHeader(track: Track) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 56, cornerRadius: 10)
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(track.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let album = track.album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
+                    Text(album)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                model.toggleLike(track)
+            } label: {
+                Image(systemName: isLiked(track) ? "heart.fill" : "heart")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isLiked(track) ? Color.pink : Color.primary.opacity(0.9))
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isLiked(track) ? "Unlike" : "Like")
+
+            menuButton(track: track)
+        }
     }
 
     private func titleRow(track: Track, width: CGFloat) -> some View {
@@ -479,79 +617,91 @@ struct NowPlayingView: View {
         }
     }
 
-    private var utilityRow: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.player.setLyricsEnabled(!model.player.lyricsEnabled)
-            } label: {
-                Label("Lyrics", systemImage: model.player.lyricsEnabled ? "quote.bubble.fill" : "quote.bubble")
-                    .font(.caption.weight(.semibold))
-            }
-            .glassButtonStyle()
-            .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
-
-            Spacer(minLength: 4)
-
-            AirPlayButton()
-                .frame(width: 34, height: 34)
-                .accessibilityLabel("AirPlay")
-
-            Spacer(minLength: 4)
-
-            Button {
-                showQueue = true
-            } label: {
-                Label("Queue", systemImage: "list.bullet")
-                    .font(.caption.weight(.semibold))
-            }
-            .glassButtonStyle()
-            .accessibilityLabel("Up Next")
+    private var lyricsToggleButton: some View {
+        Button {
+            model.player.setLyricsEnabled(!model.player.lyricsEnabled)
+        } label: {
+            Image(systemName: model.player.lyricsEnabled ? "quote.bubble.fill" : "quote.bubble")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(model.player.lyricsEnabled ? Color.white : Color.primary.opacity(0.85))
+                .frame(width: 42, height: 42)
+                .background(
+                    Circle().fill(
+                        model.player.lyricsEnabled
+                            ? themeAccent.opacity(0.9)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                    )
+                )
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
     }
 
-    // MARK: - Right column (lyrics)
-
-    private func rightColumn(track: Track) -> some View {
-        VStack(spacing: 6) {
-            lyricsHeader
-            lyricsBody(track: track)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var airPlayCircle: some View {
+        AirPlayButton()
+            .frame(width: 42, height: 42)
+            .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)))
+            .accessibilityLabel("AirPlay")
     }
 
-    @ViewBuilder
-    private var lyricsHeader: some View {
-        if let lyrics = model.player.lyrics {
-            HStack(spacing: 8) {
-                Text(lyricsBadge(lyrics))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary.opacity(0.85))
-                Spacer()
-                if lyricsOffsetMs != 0 {
+    private var queueButton: some View {
+        Button {
+            showQueue = true
+        } label: {
+            Image(systemName: "list.bullet")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.85))
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Up Next")
+    }
+
+    private func portraitUtilityRow(width: CGFloat) -> some View {
+        HStack {
+            lyricsToggleButton
+            Spacer(minLength: 0)
+            airPlayCircle
+            Spacer(minLength: 0)
+            queueButton
+        }
+        .frame(width: width)
+    }
+
+    private var landscapeUtilityBar: some View {
+        HStack {
+            airPlayCircle
+            Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                lyricsToggleButton
+                queueButton
+            }
+        }
+        .padding(.horizontal, 32)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: - Lyrics area
+
+    private func lyricsArea(track: Track) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if lyricsOffsetMs != 0 {
+                HStack(spacing: 8) {
                     Text(String(format: "Sync %+.2fs", lyricsOffsetMs / 1000.0))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button("Reset") { lyricsOffsetMs = 0 }
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(themeAccent)
+                    Spacer()
                 }
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 4)
-        } else {
-            Color.clear.frame(height: 14)
+            lyricsBody(track: track)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func lyricsBadge(_ lyrics: Lyrics) -> String {
-        let source = lyrics.source ?? "Lyrics"
-        if lyrics.hasTimedParts {
-            return "\(source) · Word synced"
-        }
-        if lyrics.isSynced {
-            return "\(source) · Synced"
-        }
-        return source
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder

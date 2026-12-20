@@ -91,13 +91,13 @@ struct KaraokeLyricsView: View {
     }
 
     private func content(size: CGSize) -> some View {
-        let fontSize = min(max(size.width * 0.058, 21), 32)
+        let fontSize = min(max(size.width * 0.06, 22), 38)
         let verticalInset = max(size.height * 0.40, 70)
         let lineGroups = groups
         return ScrollViewReader { proxy in
             ZStack(alignment: .top) {
                 ScrollView {
-                    LazyVStack(alignment: .center, spacing: max(fontSize * 0.82, 18)) {
+                    LazyVStack(alignment: .leading, spacing: max(fontSize * 0.82, 18)) {
                         ForEach(lineGroups) { group in
                             VStack(spacing: 4) {
                                 Group {
@@ -134,9 +134,9 @@ struct KaraokeLyricsView: View {
                             .id(group.id)
                         }
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, verticalInset)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .onAppear {
                     if let activeIndex {
@@ -369,9 +369,9 @@ private struct KaraokeLineContent: View {
                 Text(line.text)
                     .font(.system(size: fontSize, weight: isActive ? .bold : .semibold))
                     .foregroundStyle(Color.primary.opacity(isActive ? 1.0 : (hasPassed ? 0.22 : 0.34)))
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(.leading)
                     .lineSpacing(fontSize * 0.18)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 FlowLayout(
                     horizontalSpacing: 0,
@@ -391,7 +391,7 @@ private struct KaraokeLineContent: View {
                         .fixedSize(horizontal: true, vertical: false)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -600,7 +600,7 @@ struct FlowLayout: Layout {
             let rowWidth = row.reduce(CGFloat(0)) { $0 + sizes[$1].width }
                 + horizontalSpacing * CGFloat(max(row.count - 1, 0))
             let rowHeight = row.map { sizes[$0].height }.max() ?? 0
-            let startX: CGFloat = finiteWidth ? max((maxWidth - rowWidth) / 2, 0) : 0
+            let startX: CGFloat = 0
             var x = startX
             for index in row {
                 origins[index] = CGPoint(x: x, y: y)
