@@ -207,12 +207,13 @@ public enum InnerTubeParser {
     }
 
     static func thumbnailURL(in item: [String: Any]) -> URL? {
-        if let thumbnail = item["thumbnail"] as? [String: Any] {
-            if let music = thumbnail["musicThumbnailRenderer"] as? [String: Any],
+        for key in ["thumbnail", "thumbnailRenderer"] {
+            guard let container = item[key] as? [String: Any] else { continue }
+            if let music = container["musicThumbnailRenderer"] as? [String: Any],
                let url = thumbnailURL(fromThumbnails: music["thumbnail"]) {
                 return url
             }
-            if let url = thumbnailURL(fromThumbnails: thumbnail) {
+            if let url = thumbnailURL(fromThumbnails: container) {
                 return url
             }
         }
@@ -371,5 +372,485 @@ public enum InnerTubeParser {
                 )
             )
         }
+    }
+
+    // MARK: - Browse sections
+
+    static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    static func tabSections(_ tabs: [[String: Any]]) -> [[String: Any]] {
+        var result: [[String: Any]] = []
+        for tab in tabs {
+            guard let tabRenderer = tab["tabRenderer"] as? [String: Any],
+                  let content = tabRenderer["content"] as? [String: Any],
+                  let sectionList = content["sectionListRenderer"] as? [String: Any],
+                  let sections = sectionList["contents"] as? [[String: Any]] else {
+                continue
+            }
+            result.append(contentsOf: sections)
+        }
+        return result
+    }
+
+    static func browseSections(in root: [String: Any]) -> [[String: Any]] {
+        guard let contents = root["contents"] as? [String: Any] else { return [] }
+        var sections: [[String: Any]] = []
+        if let single = contents["singleColumnBrowseResultsRenderer"] as? [String: Any],
+           let tabs = single["tabs"] as? [[String: Any]] {
+            sections.append(contentsOf: tabSections(tabs))
+        }
+        if let two = contents["twoColumnBrowseResultsRenderer"] as? [String: Any] {
+            if let tabs = two["tabs"] as? [[String: Any]] {
+                sections.append(contentsOf: tabSections(tabs))
+            }
+            if let primary = two["primaryContents"] as? [String: Any],
+               let sectionList = primary["sectionListRenderer"] as? [String: Any],
+               let primarySections = sectionList["contents"] as? [[String: Any]] {
+                sections.append(contentsOf: primarySections)
+            }
+            if let secondary = two["secondaryContents"] as? [String: Any],
+               let sectionList = secondary["sectionListRenderer"] as? [String: Any],
+               let secondarySections = sectionList["contents"] as? [[String: Any]] {
+                sections.append(contentsOf: secondarySections)
+            }
+        }
+        if let sectionList = contents["sectionListRenderer"] as? [String: Any],
+           let directSections = sectionList["contents"] as? [[String: Any]] {
+            sections.append(contentsOf: directSections)
+        }
+        return sections
+    }
+
+    static func carouselTitle(_ carousel: [String: Any]) -> String? {
+        guard let header = carousel["header"] as? [String: Any],
+              let basic = header["musicCarouselShelfBasicHeaderRenderer"] as? [String: Any] else {
+            return nil
+        }
+        return nonEmpty(text(of: basic["title"]))
+    }
+
+    // MARK: - Home
+
+    public static func parseHome(_ data: Data) throws -> HomeFeed {
+        let root = try jsonObject(data)
+        var sections: [HomeSection] = []
+        for (index, section) in browseSections(in: root).enumerated() {
+            if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any] {
+                guard let title = carouselTitle(carousel) else { continue }
+                var items: [HomeItem] = []
+                for item in carousel["contents"] as? [[String: Any]] ?? [] {
+                    items.append(contentsOf: homeItems(in: item))
+                }
+                if !items.isEmpty {
+                    sections.append(HomeSection(id: "home-\(index)-\(title)", title: title, items: items))
+                }
+            } else if let shelf = section["musicShelfRenderer"] as? [String: Any] {
+                guard let title = nonEmpty(text(of: shelf["title"])) else { continue }
+                var items: [HomeItem] = []
+                for item in shelf["contents"] as? [[String: Any]] ?? [] {
+                    items.append(contentsOf: homeItems(in: item))
+                }
+                if !items.isEmpty {
+                    sections.append(HomeSection(id: "home-\(index)-\(title)", title: title, items: items))
+                }
+            }
+        }
+        return HomeFeed(sections: sections)
+    }
+
+    static func homeItems(in item: [String: Any]) -> [HomeItem] {
+        if let renderer = item["musicTwoRowItemRenderer"] as? [String: Any] {
+            return homeItem(fromTwoRow: renderer).map { [$0] } ?? []
+        }
+        if let renderer = item["musicResponsiveListItemRenderer"] as? [String: Any] {
+            var songs: [Track] = []
+            var albums: [AlbumSummary] = []
+            var artists: [ArtistSummary] = []
+            var playlists: [PlaylistSummary] = []
+            classify(
+                responsiveItem: renderer,
+                songs: &songs,
+                albums: &albums,
+                artists: &artists,
+                playlists: &playlists
+            )
+            return songs.map(HomeItem.track)
+                + albums.map(HomeItem.album)
+                + artists.map(HomeItem.artist)
+                + playlists.map(HomeItem.playlist)
+        }
+        return []
+    }
+
+    static func homeItem(fromTwoRow renderer: [String: Any]) -> HomeItem? {
+        guard let title = nonEmpty(text(of: renderer["title"])),
+              let browse = browseId(renderer["navigationEndpoint"]) else {
+            return nil
+        }
+        let subtitle = textRuns(of: renderer["subtitle"])
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let thumbnail = thumbnailURL(in: renderer)
+        if browse.hasPrefix("VL") || browse.hasPrefix("RD") || browse.hasPrefix("OLAK") {
+            return .playlist(
+                PlaylistSummary(
+                    id: browse,
+                    title: title,
+                    author: subtitle.isEmpty ? nil : subtitle,
+                    trackCount: nil,
+                    thumbnailURL: thumbnail
+                )
+            )
+        }
+        if browse.hasPrefix("MPRE") {
+            return .album(
+                AlbumSummary(
+                    browseId: browse,
+                    title: title,
+                    artist: subtitle.isEmpty ? nil : subtitle,
+                    year: nil,
+                    thumbnailURL: thumbnail
+                )
+            )
+        }
+        if browse.hasPrefix("UC") {
+            return .artist(ArtistSummary(browseId: browse, name: title, thumbnailURL: thumbnail))
+        }
+        return nil
+    }
+
+    // MARK: - Collection (playlist, album, artist)
+
+    public static func parseCollection(_ data: Data) throws -> CollectionPage {
+        let root = try jsonObject(data)
+        let sections = browseSections(in: root)
+        let rawTitle = collectionTitle(in: root, sections: sections)
+
+        var tracks: [Track] = []
+        var seenTrackIds = Set<String>()
+        var albums: [AlbumSummary] = []
+        var seenAlbumIds = Set<String>()
+        var playlists: [PlaylistSummary] = []
+        var seenPlaylistIds = Set<String>()
+        var artists: [ArtistSummary] = []
+        var seenArtistIds = Set<String>()
+
+        func addTrack(_ track: Track) {
+            if seenTrackIds.insert(track.videoId).inserted { tracks.append(track) }
+        }
+        func addAlbum(_ album: AlbumSummary) {
+            if seenAlbumIds.insert(album.browseId).inserted { albums.append(album) }
+        }
+        func addPlaylist(_ playlist: PlaylistSummary) {
+            if seenPlaylistIds.insert(playlist.id).inserted { playlists.append(playlist) }
+        }
+        func addArtist(_ artist: ArtistSummary) {
+            if seenArtistIds.insert(artist.browseId).inserted { artists.append(artist) }
+        }
+
+        func consume(_ item: [String: Any]) {
+            if let row = item["musicResponsiveListItemRenderer"] as? [String: Any] {
+                if let track = collectionTrack(fromRow: row) {
+                    addTrack(track)
+                    return
+                }
+                var songs: [Track] = []
+                var localAlbums: [AlbumSummary] = []
+                var localArtists: [ArtistSummary] = []
+                var localPlaylists: [PlaylistSummary] = []
+                classify(
+                    responsiveItem: row,
+                    songs: &songs,
+                    albums: &localAlbums,
+                    artists: &localArtists,
+                    playlists: &localPlaylists
+                )
+                localAlbums.forEach(addAlbum)
+                localPlaylists.forEach(addPlaylist)
+                localArtists.forEach(addArtist)
+            } else if let row = item["playlistVideoRenderer"] as? [String: Any] {
+                if let track = legacyPlaylistTrack(from: row) { addTrack(track) }
+            } else if let row = item["musicTwoRowItemRenderer"] as? [String: Any] {
+                if let parsed = homeItem(fromTwoRow: row) {
+                    switch parsed {
+                    case .album(let album): addAlbum(album)
+                    case .playlist(let playlist): addPlaylist(playlist)
+                    case .artist(let artist): addArtist(artist)
+                    default: break
+                    }
+                }
+            }
+        }
+
+        for section in sections {
+            if let shelf = section["musicPlaylistShelfRenderer"] as? [String: Any],
+               let items = shelf["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let shelf = section["musicShelfRenderer"] as? [String: Any],
+                      let items = shelf["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any],
+                      let items = carousel["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let grid = section["gridRenderer"] as? [String: Any],
+                      let items = grid["items"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let itemSection = section["itemSectionRenderer"] as? [String: Any],
+                      let items = itemSection["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            }
+        }
+
+        return CollectionPage(title: rawTitle ?? "Playlist", tracks: tracks, albums: albums, playlists: playlists)
+    }
+
+    static func collectionTitle(in root: [String: Any], sections: [[String: Any]]) -> String? {
+        for section in sections {
+            if let header = section["musicResponsiveHeaderRenderer"] as? [String: Any],
+               let title = nonEmpty(text(of: header["title"])) {
+                return title
+            }
+            if let header = section["musicDetailHeaderRenderer"] as? [String: Any],
+               let title = nonEmpty(text(of: header["title"])) {
+                return title
+            }
+            if let editable = section["musicEditablePlaylistDetailHeaderRenderer"] as? [String: Any],
+               let header = editable["header"] as? [String: Any],
+               let responsive = header["musicResponsiveHeaderRenderer"] as? [String: Any],
+               let title = nonEmpty(text(of: responsive["title"])) {
+                return title
+            }
+        }
+        return nil
+    }
+
+    static func collectionTrack(fromRow row: [String: Any]) -> Track? {
+        let flex = (row["flexColumns"] as? [[String: Any]] ?? []).compactMap {
+            $0["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any]
+        }
+        guard let titleColumn = flex.first,
+              let title = nonEmpty(text(of: titleColumn["text"])) else {
+            return nil
+        }
+        var videoId = watchVideoId(row["navigationEndpoint"])
+        if videoId == nil {
+            let titleRuns = (titleColumn["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+            for run in titleRuns {
+                if let id = watchVideoId(run["navigationEndpoint"]) {
+                    videoId = id
+                    break
+                }
+            }
+        }
+        guard let videoId = videoId else { return nil }
+
+        let secondRuns = flex.count > 1 ? textRuns(of: flex[1]["text"]) : []
+        let kind = (secondRuns.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let artist: String
+        if kind == "song" || kind == "video" {
+            artist = cleanedName(from: metadataTokens(from: secondRuns))
+        } else {
+            artist = secondRuns.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var duration: Int?
+        for column in flex.dropFirst() {
+            if let seconds = durationSeconds(inRuns: textRuns(of: column["text"])) {
+                duration = seconds
+                break
+            }
+        }
+        if duration == nil {
+            duration = durationSeconds(inRuns: secondRuns)
+        }
+
+        return Track(
+            videoId: videoId,
+            title: title,
+            artist: artist,
+            album: nil,
+            durationSeconds: duration,
+            thumbnailURL: thumbnailURL(in: row)
+        )
+    }
+
+    static func legacyPlaylistTrack(from row: [String: Any]) -> Track? {
+        guard let videoId = nonEmpty(row["videoId"] as? String),
+              let title = nonEmpty(text(of: row["title"])) else {
+            return nil
+        }
+        let artist = (text(of: row["shortBylineText"]) ?? text(of: row["longBylineText"]) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let duration = parseDuration(text(of: row["lengthText"]) ?? "")
+        return Track(
+            videoId: videoId,
+            title: title,
+            artist: artist,
+            album: nil,
+            durationSeconds: duration,
+            thumbnailURL: thumbnailURL(in: row)
+        )
+    }
+
+    // MARK: - Library landing
+
+    public static func parseLibraryLanding(_ data: Data) throws -> LibraryLanding {
+        let root = try jsonObject(data)
+        var playlists: [PlaylistSummary] = []
+        var seen = Set<String>()
+        var likedSongsBrowseId: String?
+
+        func add(_ playlist: PlaylistSummary) {
+            let lowered = playlist.title.lowercased()
+            if playlist.id == "VLLM" || lowered == "liked music" || lowered == "liked songs" {
+                if likedSongsBrowseId == nil {
+                    likedSongsBrowseId = playlist.id.isEmpty ? "VLLM" : playlist.id
+                }
+                return
+            }
+            if seen.insert(playlist.id).inserted {
+                playlists.append(playlist)
+            }
+        }
+
+        func consume(_ item: [String: Any]) {
+            if let row = item["musicTwoRowItemRenderer"] as? [String: Any] {
+                if case .playlist(let playlist)? = homeItem(fromTwoRow: row) {
+                    add(playlist)
+                }
+            } else if let row = item["musicResponsiveListItemRenderer"] as? [String: Any] {
+                var songs: [Track] = []
+                var albums: [AlbumSummary] = []
+                var artists: [ArtistSummary] = []
+                var found: [PlaylistSummary] = []
+                classify(
+                    responsiveItem: row,
+                    songs: &songs,
+                    albums: &albums,
+                    artists: &artists,
+                    playlists: &found
+                )
+                found.forEach(add)
+            }
+        }
+
+        for section in browseSections(in: root) {
+            if let carousel = section["musicCarouselShelfRenderer"] as? [String: Any],
+               let items = carousel["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let shelf = section["musicShelfRenderer"] as? [String: Any],
+                      let items = shelf["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let grid = section["gridRenderer"] as? [String: Any],
+                      let items = grid["items"] as? [[String: Any]] {
+                items.forEach(consume)
+            } else if let itemSection = section["itemSectionRenderer"] as? [String: Any],
+                      let items = itemSection["contents"] as? [[String: Any]] {
+                items.forEach(consume)
+            }
+        }
+
+        return LibraryLanding(playlists: playlists, likedSongsBrowseId: likedSongsBrowseId)
+    }
+
+    // MARK: - Player
+
+    public static func parsePlayer(_ data: Data) throws -> PlayerInfo {
+        let root = try jsonObject(data)
+        let status = ((root["playabilityStatus"] as? [String: Any])?["status"] as? String) ?? ""
+        guard status == "OK" else {
+            throw InnerTubeError.noResults
+        }
+
+        let details = root["videoDetails"] as? [String: Any] ?? [:]
+        let videoId = (details["videoId"] as? String) ?? ""
+        let title = ((details["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = ((details["author"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let duration: Int?
+        if let lengthString = details["lengthSeconds"] as? String {
+            duration = Int(lengthString)
+        } else if let lengthNumber = details["lengthSeconds"] as? Int {
+            duration = lengthNumber
+        } else {
+            duration = nil
+        }
+
+        var formats: [RawStreamFormat] = []
+        let streaming = root["streamingData"] as? [String: Any] ?? [:]
+        for entry in streaming["formats"] as? [[String: Any]] ?? [] {
+            if let format = rawStreamFormat(from: entry, isAudioOnly: false) {
+                formats.append(format)
+            }
+        }
+        for entry in streaming["adaptiveFormats"] as? [[String: Any]] ?? [] {
+            guard let mimeType = entry["mimeType"] as? String, mimeType.hasPrefix("audio/") else { continue }
+            if let format = rawStreamFormat(from: entry, isAudioOnly: true) {
+                formats.append(format)
+            }
+        }
+
+        var playerJSURL: URL?
+        if let assets = root["assets"] as? [String: Any], let js = assets["js"] as? String {
+            playerJSURL = URL(string: js)
+        }
+
+        return PlayerInfo(
+            videoId: videoId,
+            title: title,
+            artist: artist,
+            durationSeconds: duration,
+            formats: formats,
+            playerJSURL: playerJSURL
+        )
+    }
+
+    static func rawStreamFormat(from entry: [String: Any], isAudioOnly: Bool) -> RawStreamFormat? {
+        guard let mimeType = entry["mimeType"] as? String, !mimeType.isEmpty else { return nil }
+        let urlString = nonEmpty(entry["url"] as? String)
+        let cipher = nonEmpty((entry["signatureCipher"] as? String) ?? (entry["cipher"] as? String))
+        let url = urlString.flatMap { URL(string: $0) }
+        guard url != nil || cipher != nil else { return nil }
+
+        let itag: Int
+        if let number = entry["itag"] as? Int {
+            itag = number
+        } else if let string = entry["itag"] as? String, let number = Int(string) {
+            itag = number
+        } else {
+            itag = -1
+        }
+
+        let bitrate: Int
+        if let number = entry["bitrate"] as? Int {
+            bitrate = number
+        } else if let string = entry["bitrate"] as? String, let number = Int(string) {
+            bitrate = number
+        } else {
+            bitrate = 0
+        }
+
+        let contentLength: Int?
+        if let string = entry["contentLength"] as? String {
+            contentLength = Int(string)
+        } else if let number = entry["contentLength"] as? Int {
+            contentLength = number
+        } else {
+            contentLength = nil
+        }
+
+        return RawStreamFormat(
+            itag: itag,
+            url: url,
+            signatureCipher: cipher,
+            mimeType: mimeType,
+            bitrate: bitrate,
+            contentLength: contentLength,
+            isAudioOnly: isAudioOnly
+        )
     }
 }

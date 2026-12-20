@@ -103,6 +103,115 @@ public struct SearchResults: Equatable, Sendable {
     }
 }
 
+public enum HomeItem: Hashable, Sendable {
+    case track(Track)
+    case album(AlbumSummary)
+    case artist(ArtistSummary)
+    case playlist(PlaylistSummary)
+}
+
+public struct HomeSection: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let items: [HomeItem]
+
+    public init(id: String, title: String, items: [HomeItem]) {
+        self.id = id
+        self.title = title
+        self.items = items
+    }
+}
+
+public struct HomeFeed: Sendable {
+    public let sections: [HomeSection]
+
+    public init(sections: [HomeSection] = []) {
+        self.sections = sections
+    }
+}
+
+public struct CollectionPage: Sendable {
+    public let title: String
+    public let tracks: [Track]
+    public let albums: [AlbumSummary]
+    public let playlists: [PlaylistSummary]
+
+    public init(
+        title: String,
+        tracks: [Track] = [],
+        albums: [AlbumSummary] = [],
+        playlists: [PlaylistSummary] = []
+    ) {
+        self.title = title
+        self.tracks = tracks
+        self.albums = albums
+        self.playlists = playlists
+    }
+}
+
+public struct LibraryLanding: Sendable {
+    public let playlists: [PlaylistSummary]
+    public let likedSongsBrowseId: String?
+
+    public init(playlists: [PlaylistSummary] = [], likedSongsBrowseId: String? = nil) {
+        self.playlists = playlists
+        self.likedSongsBrowseId = likedSongsBrowseId
+    }
+}
+
+public struct RawStreamFormat: Equatable, Sendable {
+    public let itag: Int
+    public let url: URL?
+    public let signatureCipher: String?
+    public let mimeType: String
+    public let bitrate: Int
+    public let contentLength: Int?
+    public let isAudioOnly: Bool
+
+    public init(
+        itag: Int,
+        url: URL?,
+        signatureCipher: String?,
+        mimeType: String,
+        bitrate: Int,
+        contentLength: Int?,
+        isAudioOnly: Bool
+    ) {
+        self.itag = itag
+        self.url = url
+        self.signatureCipher = signatureCipher
+        self.mimeType = mimeType
+        self.bitrate = bitrate
+        self.contentLength = contentLength
+        self.isAudioOnly = isAudioOnly
+    }
+}
+
+public struct PlayerInfo: Sendable {
+    public let videoId: String
+    public let title: String
+    public let artist: String
+    public let durationSeconds: Int?
+    public let formats: [RawStreamFormat]
+    public let playerJSURL: URL?
+
+    public init(
+        videoId: String,
+        title: String,
+        artist: String,
+        durationSeconds: Int?,
+        formats: [RawStreamFormat],
+        playerJSURL: URL?
+    ) {
+        self.videoId = videoId
+        self.title = title
+        self.artist = artist
+        self.durationSeconds = durationSeconds
+        self.formats = formats
+        self.playerJSURL = playerJSURL
+    }
+}
+
 public enum CookieHeader {
     /// Trims whitespace/newlines from a pasted Cookie header; empty input means signed out.
     public static func normalize(_ raw: String) -> String? {
