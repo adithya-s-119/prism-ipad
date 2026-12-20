@@ -87,17 +87,23 @@ under `adithya-s-119` (public to keep macOS minutes free), workspace root as its
 docs/superpowers/specs/…       # this design doc + plan
 ios/
   project.yml                  # XcodeGen spec (source of truth for the Xcode project)
+  PrismKit/                    # local Swift package: platform-agnostic logic, `swift test`-able on macOS
+    Package.swift
+    Sources/PrismKit/          # models, InnerTube client/parsers, stream resolver (JavaScriptCore),
+                               # LRCLIB lyrics + LRC parser, LibraryStore, Queue, cookie normalization
+    Tests/PrismKitTests/       # unit tests + recorded JSON/JS fixtures
   PrismIpad/
     App/                       # PrismIpadApp, AppModel, RootView
-    Engine/                    # InnerTube client, models, stream resolver, LRCLIB lyrics
-    Player/                    # PlaybackController (AVPlayer), NowPlaying, AudioSession
-    Store/                     # LibraryStore (likes/playlists/history), CookieStore (Keychain)
-    UI/                        # Home, Search, Library, Player, Lyrics, Settings views
-    Resources/                 # Assets.xcassets (AppIcon, AccentColor), Info.plist entries
-  PrismIpadTests/              # unit tests for engine parsing, LRC parser, store logic
+    Player/                    # PlaybackController (AVPlayer), NowPlaying info, remote commands, audio session
+    Store/                     # CookieStore (Keychain)
+    UI/                        # Home, Search, Library, Collection, Now Playing, Lyrics, Queue, Settings
+    Resources/                 # Assets.xcassets (AppIcon)
   scripts/build_ipa.sh         # xcodebuild archive (unsigned) → Payload/*.app → Prism.ipa
-  README.md                    # how to build in CI, download IPA, install via AltStore
+README.md                      # how to build in CI, download IPA, install via AltStore
 ```
+
+Logic lives in `PrismKit` (Foundation + JavaScriptCore only) so CI can run `swift test` quickly
+without a simulator or hosted test target; the app target adds SwiftUI and AVFoundation.
 
 The Xcode project is generated on the runner by XcodeGen from `project.yml` (no
 hand-maintained `.xcodeproj` in git).
@@ -179,8 +185,10 @@ hand-maintained `.xcodeproj` in git).
 
 ### Verification
 
-- CI is the compiler and test runner: unit tests for LRC parsing, stream URL/cipher
-  assembly, InnerTube JSON parsing fixtures, LibraryStore persistence.
+- **Verification (CI flow):** unit tests run with `swift test --package-path ios/PrismKit`; the
+  app is compiled/archived with `xcodebuild`. CI is the compiler and test runner for
+  LRC parsing, stream URL/cipher assembly, InnerTube JSON parsing fixtures, Queue logic,
+  and LibraryStore persistence.
 - Runtime behaviour verified by the user on the iPad: launch, search, play, background
   audio, lock-screen controls, lyrics sync, cookie sign-in, AltStore install/update.
 
