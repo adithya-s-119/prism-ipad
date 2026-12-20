@@ -101,6 +101,13 @@ final class StreamResolverTests: XCTestCase {
         XCTAssertFalse(StreamResolver.shouldRetry(statusCode: 200, attempts: 0))
     }
 
+    func testShouldRetryOnUnknownFailureOnce() {
+        // AVPlayer reports expired/refused streams via AVFoundation error codes, not HTTP 403,
+        // so any item failure without a recognized status gets one re-resolve attempt.
+        XCTAssertTrue(StreamResolver.shouldRetry(statusCode: nil, attempts: 0))
+        XCTAssertFalse(StreamResolver.shouldRetry(statusCode: nil, attempts: 1))
+    }
+
     // MARK: - Player JS solver
 
     func testPlayerJSSolverSynthetic() throws {

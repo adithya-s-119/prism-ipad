@@ -148,6 +148,20 @@ final class BrowsePlayerParsingTests: XCTestCase {
         }
     }
 
+    func testFixturesContainNoLiveStreamHosts() throws {
+        for name in [
+            "player_fixture.json",
+            "search_fixture.json",
+            "home_fixture.json",
+            "playlist_fixture.json",
+            "library_fixture.json"
+        ] {
+            let text = String(data: try fixtureData(name), encoding: .utf8) ?? ""
+            XCTAssertFalse(text.contains("googlevideo.com"), "\(name) contains live googlevideo URLs")
+            XCTAssertFalse(text.contains("&ip="), "\(name) contains a recorder IP parameter")
+        }
+    }
+
     func testParsePlayerThrowsOnUnplayable() {
         let json = """
         {"playabilityStatus":{"status":"UNPLAYABLE","reason":"The page needs to be reloaded."},"videoDetails":{"videoId":"dQw4w9WgXcQ","title":"Never Gonna Give You Up","author":"Rick Astley","lengthSeconds":"213"}}

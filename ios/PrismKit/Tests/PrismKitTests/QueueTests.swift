@@ -67,11 +67,26 @@ final class QueueTests: XCTestCase {
 
         _ = queue.jump(to: 1)
         queue.repeatMode = .one
-        XCTAssertEqual(queue.previous()?.videoId, "b")
-        XCTAssertEqual(queue.currentIndex, 1)
+        XCTAssertEqual(queue.previous()?.videoId, "a")
+        XCTAssertEqual(queue.currentIndex, 0)
+        XCTAssertEqual(queue.previous()?.videoId, "a")
+        XCTAssertEqual(queue.currentIndex, 0)
 
         var start = Queue(tracks: tracks)
         XCTAssertEqual(start.previous()?.videoId, "a")
+    }
+
+    func testRepeatOneExplicitNextAdvancesMidQueue() {
+        // Repeat-one restarts the current song on auto-advance (end of track) and at the
+        // last index, but an explicit Next tap mid-queue still moves to the next track.
+        var queue = Queue(tracks: makeTracks(["a", "b", "c"]), startAt: 0)
+        queue.repeatMode = .one
+        XCTAssertEqual(queue.next()?.videoId, "b")
+        XCTAssertEqual(queue.currentIndex, 1)
+        XCTAssertEqual(queue.next()?.videoId, "c")
+        XCTAssertEqual(queue.currentIndex, 2)
+        XCTAssertEqual(queue.next()?.videoId, "c")
+        XCTAssertEqual(queue.currentIndex, 2)
     }
 
     func testJump() {
