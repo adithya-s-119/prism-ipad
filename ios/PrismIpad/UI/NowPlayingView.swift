@@ -21,14 +21,13 @@ struct NowPlayingView: View {
     @State private var showQueue = false
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                PrismBackground()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-                scrim
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .allowsHitTesting(false)
+        ZStack {
+            PrismBackground()
+                .ignoresSafeArea()
+            scrim
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            GeometryReader { proxy in
                 if let track = model.player.currentTrack {
                     VStack(spacing: 0) {
                         topBar
@@ -50,8 +49,6 @@ struct NowPlayingView: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .clipped()
         }
         .onAppear {
             model.loadArtworkAndPalette(for: model.player.currentTrack)

@@ -27,6 +27,7 @@ final class PlaybackController {
     /// home-screen widget can refresh its snapshot.
     @ObservationIgnored var onStateChanged: (() -> Void)?
     @ObservationIgnored private var lastNotifiedDuration: TimeInterval = 0
+    @ObservationIgnored private var stallWatchdogTask: Task<Void, Never>?
 
     private let client: InnerTubeClient
     private let resolver: StreamResolver
@@ -142,6 +143,7 @@ final class PlaybackController {
         if isPlaying {
             player.pause()
             isPlaying = false
+            cancelStallWatchdog()
             updateNowPlayingInfo()
         } else {
             playOrResume()
@@ -349,6 +351,7 @@ final class PlaybackController {
         errorMessage = nil
         nowPlayingArtworkKey = nil
         nowPlayingArtwork = nil
+        cancelStallWatchdog()
         itemGeneration &+= 1
         itemStatusObservation?.invalidate()
         if player.currentItem != nil {
@@ -421,7 +424,8 @@ final class PlaybackController {
     private func attachAndPlay(stream: ResolvedStream, resumeAt: TimeInterval?) {
         itemGeneration &+= 1
         let generation = itemGeneration
-        let item = makePlayerItem(for: stream)
+        cancelStallWatchdog()
+        let item = makePlayerItem(for: stream, generation: generation)
         log.info("attach gen=\(generation, privacy: .public) host=\(stream.url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
@@ -442,7 +446,8 @@ final class PlaybackController {
 
     /// Builds an AVPlayerItem whose media requests are served by `StreamResourceLoader`
     /// (explicit finite byte ranges over TCP+TLS HTTP/1.1) instead of AVPlayer's own HTTP stack.
-    private func makePlayerItem(for stream: ResolvedStream) -> AVPlayerItem {
+    /// If a range is refused mid-stream, the loader reports it so the track re-resolves a fresh URL.
+    private func makePlayerItem(for stream: ResolvedStream, generation: Int) -> AVPlayerItem {
         guard let proxyURL = StreamResourceLoader.proxyURL(for: stream.url) else {
             resourceLoader = nil
             return AVPlayerItem(url: stream.url)
@@ -450,12 +455,48 @@ final class PlaybackController {
         let loader = StreamResourceLoader(
             realURL: stream.url,
             mimeType: stream.mimeType,
-            contentLength: stream.contentLength
+            contentLength: stream.contentLength,
+            onFailure: { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self, self.itemGeneration == generation else { return }
+                    await self.handleFailure(error: error, statusCode: nil, generation: generation)
+                }
+            }
         )
         resourceLoader = loader
         let asset = AVURLAsset(url: proxyURL)
         asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.prism.music.ios.asset-resource"))
         return AVPlayerItem(asset: asset)
+    }
+
+    // MARK: - Stall watchdog
+
+    /// If playback is stuck waiting (for example a range request was refused without failing the
+    /// item), re-resolve a fresh stream URL once instead of sitting silently at 0:00.
+    private func cancelStallWatchdog() {
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+    }
+
+    private func updateStallWatchdog(waiting: Bool) {
+        cancelStallWatchdog()
+        guard waiting, isPlaying else { return }
+        let generation = itemGeneration
+        let retryAtStart = retryCount
+        stallWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            guard let self else { return }
+            guard self.isPlaying,
+                  self.itemGeneration == generation,
+                  self.retryCount == retryAtStart,
+                  self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate else {
+                return
+            }
+            self.stallWatchdogTask = nil
+            self.log.error("stall watchdog fired gen=\(generation, privacy: .public) video=\(self.currentTrack?.videoId ?? "-", privacy: .public) retry=\(self.retryCount, privacy: .public)")
+            await self.handleFailure(error: nil, statusCode: nil, generation: generation)
+        }
     }
 
     // MARK: - Prefetching (next track stream & end-of-queue radio)
@@ -524,6 +565,7 @@ final class PlaybackController {
         guard !isHandlingFailure else { return }
         guard let track = currentTrack else { return }
         isHandlingFailure = true
+        cancelStallWatchdog()
         defer { isHandlingFailure = false }
 
         let code = Self.httpStatus(from: error) ?? (statusCode.flatMap { $0 > 0 ? $0 : nil }) ?? Self.statusCode(from: error)
@@ -585,7 +627,7 @@ final class PlaybackController {
         if let error {
             return error.localizedDescription
         }
-        return "the stream was refused."
+        return "the stream stopped loading."
     }
 
     private func handleTrackEnded() async {
@@ -755,6 +797,7 @@ final class PlaybackController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.log.info("timeControl=\(name, privacy: .public) reason=\(reason, privacy: .public)")
+                self.updateStallWatchdog(waiting: status == .waitingToPlayAtSpecifiedRate)
             }
         }
     }

@@ -19,12 +19,19 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
     private let realURL: URL
     private let knownContentType: String?
     private let knownContentLength: Int64?
+    private let onFailure: (@Sendable (Error) -> Void)?
     private let log = Logger(subsystem: "com.prism.music.ios", category: "stream")
 
-    init(realURL: URL, mimeType: String? = nil, contentLength: Int64? = nil) {
+    init(
+        realURL: URL,
+        mimeType: String? = nil,
+        contentLength: Int64? = nil,
+        onFailure: (@Sendable (Error) -> Void)? = nil
+    ) {
         self.realURL = realURL
         self.knownContentType = Self.contentTypeUTI(for: mimeType)
         self.knownContentLength = contentLength.flatMap { $0 > 0 ? $0 : nil }
+        self.onFailure = onFailure
         super.init()
     }
 
@@ -128,6 +135,7 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         var loggedFirstResponse = false
         var loggedFirstBytes = false
         var totalBytes = 0
+        var attemptBytes = 0
 
         init(infoFilled: Bool) {
             self.infoFilled = infoFilled
@@ -149,39 +157,61 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         while cursor <= end {
             if loadingRequest.isCancelled || loadingRequest.isFinished { return }
             let chunkEnd = min(cursor + Self.maxChunkBytes - 1, end)
-            do {
-                try RangeHTTPClient.stream(
-                    url: url,
-                    rangeStart: cursor,
-                    rangeEnd: chunkEnd,
-                    shouldContinue: { !loadingRequest.isCancelled && !loadingRequest.isFinished },
-                    onResponse: { [weak self] response in
-                        guard !state.loggedFirstResponse else { return }
-                        state.loggedFirstResponse = true
-                        if !state.infoFilled, let infoRequest {
-                            Self.fillContentInformation(infoRequest, response: response)
-                            state.infoFilled = true
+            var attempt = 0
+            while true {
+                state.attemptBytes = 0
+                do {
+                    try RangeHTTPClient.stream(
+                        url: url,
+                        rangeStart: cursor,
+                        rangeEnd: chunkEnd,
+                        shouldContinue: { !loadingRequest.isCancelled && !loadingRequest.isFinished },
+                        onResponse: { [weak self] response in
+                            guard !state.loggedFirstResponse else { return }
+                            state.loggedFirstResponse = true
+                            if !state.infoFilled, let infoRequest {
+                                Self.fillContentInformation(infoRequest, response: response)
+                                state.infoFilled = true
+                            }
+                            self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) HTTP \(response.statusCode, privacy: .public) type=\(response.headers["content-type"] ?? "-", privacy: .public) streaming")
+                        },
+                        onBody: { [weak self] data in
+                            if !state.loggedFirstBytes {
+                                state.loggedFirstBytes = true
+                                self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) first bytes=\(data.count, privacy: .public)")
+                            }
+                            state.attemptBytes += data.count
+                            state.totalBytes += data.count
+                            dataRequest.respond(with: data)
                         }
-                        self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) HTTP \(response.statusCode, privacy: .public) type=\(response.headers["content-type"] ?? "-", privacy: .public) streaming")
-                    },
-                    onBody: { [weak self] data in
-                        if !state.loggedFirstBytes {
-                            state.loggedFirstBytes = true
-                            self?.log.info("range \(start, privacy: .public)-\(end, privacy: .public) first bytes=\(data.count, privacy: .public)")
-                        }
-                        state.totalBytes += data.count
-                        dataRequest.respond(with: data)
+                    )
+                    chunks += 1
+                    cursor = chunkEnd + 1
+                    break
+                } catch let error as RangeHTTPClientError {
+                    if error == .cancelled { return }
+                    if attempt == 0, state.attemptBytes == 0,
+                       !loadingRequest.isCancelled, !loadingRequest.isFinished {
+                        // One quick retry on a fresh connection before asking the player for a new URL.
+                        attempt += 1
+                        log.info("range retry \(cursor, privacy: .public)-\(chunkEnd, privacy: .public) status=\(error.localizedDescription, privacy: .public)")
+                        Thread.sleep(forTimeInterval: 0.2)
+                        continue
                     }
-                )
-                chunks += 1
-                cursor = chunkEnd + 1
-            } catch let error as RangeHTTPClientError {
-                if error == .cancelled { return }
-                logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
-                return
-            } catch {
-                logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
-                return
+                    logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
+                    onFailure?(error)
+                    return
+                } catch {
+                    if attempt == 0, state.attemptBytes == 0,
+                       !loadingRequest.isCancelled, !loadingRequest.isFinished {
+                        attempt += 1
+                        Thread.sleep(forTimeInterval: 0.2)
+                        continue
+                    }
+                    logFetchFailure(error, cursor: cursor, chunkEnd: chunkEnd, url: url, loadingRequest: loadingRequest)
+                    onFailure?(error)
+                    return
+                }
             }
         }
         if !loadingRequest.isCancelled, !loadingRequest.isFinished {
@@ -206,6 +236,7 @@ final class StreamResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
             }
         } catch {
             logFetchFailure(error, cursor: start, chunkEnd: end, url: url, loadingRequest: loadingRequest)
+            onFailure?(error)
         }
     }
 
