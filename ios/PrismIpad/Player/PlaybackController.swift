@@ -472,7 +472,7 @@ final class PlaybackController {
                 try Task.checkCancellation()
                 let stream = try await resolver.resolve(info, quality: quality)
                 try Task.checkCancellation()
-                guard let self, self.player.currentTrack?.videoId != next.videoId else { return }
+                guard let self, self.currentTrack?.videoId != next.videoId else { return }
                 let stillNext: Bool = {
                     guard let idx = self.queue.currentIndex, self.queue.tracks.indices.contains(idx + 1) else { return false }
                     return self.queue.tracks[idx + 1].videoId == next.videoId
