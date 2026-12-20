@@ -28,6 +28,9 @@ final class PlaybackController {
     @ObservationIgnored var onStateChanged: (() -> Void)?
     @ObservationIgnored private var lastNotifiedDuration: TimeInterval = 0
     @ObservationIgnored private var stallWatchdogTask: Task<Void, Never>?
+    /// Track/player metadata duration; the MP4 container duration (when parsed from the stream
+    /// cache) is preferred over both this and AVPlayerItem.duration.
+    @ObservationIgnored private var expectedDuration: TimeInterval = 0
 
     private let client: InnerTubeClient
     private let resolver: StreamResolver
@@ -60,6 +63,12 @@ final class PlaybackController {
     var livePosition: TimeInterval {
         let seconds = player.currentTime().seconds
         return seconds.isFinite ? max(0, seconds) : currentTime
+    }
+
+    /// True only while audio is actually advancing (not waiting for data), so the widget's live
+    /// timer pauses while buffering instead of running ahead.
+    var isActivelyPlaying: Bool {
+        isPlaying && player.timeControlStatus == .playing
     }
 
     init(
@@ -352,7 +361,8 @@ final class PlaybackController {
         guard let track = queue.current else { return }
         currentTrack = track
         currentTime = 0
-        duration = TimeInterval(track.durationSeconds ?? 0)
+        expectedDuration = TimeInterval(track.durationSeconds ?? 0)
+        duration = expectedDuration
         retryCount = 0
         manualLyricsTrackId = nil
         lyrics = nil
@@ -409,11 +419,16 @@ final class PlaybackController {
             let scheme = stream.url.scheme ?? "-"
             log.info("resolved mime=\(stream.mimeType, privacy: .public) bitrate=\(stream.bitrate, privacy: .public) scheme=\(scheme, privacy: .public) host=\(host, privacy: .public)")
             isLoading = false
+            if let infoDuration = info.durationSeconds, infoDuration > 0 {
+                let resolvedDuration = TimeInterval(infoDuration)
+                if expectedDuration <= 0 || abs(expectedDuration - resolvedDuration) > 2 {
+                    expectedDuration = resolvedDuration
+                    duration = resolvedDuration
+                    onStateChanged?()
+                }
+            }
             attachAndPlay(stream: stream, resumeAt: resumeAt)
             errorMessage = nil
-            if duration <= 0, let infoDuration = info.durationSeconds {
-                duration = TimeInterval(infoDuration)
-            }
             updateNowPlayingInfo()
             log.info("resolve total ms=\(Int(Date().timeIntervalSince(startedAt) * 1000), privacy: .public) video=\(track.videoId, privacy: .public)")
             prefetchNextTrackIfNeeded()
@@ -749,15 +764,45 @@ final class PlaybackController {
                     self.currentTime = max(0, seconds)
                 }
                 if let item = self.player.currentItem {
-                    let itemDuration = item.duration.seconds
-                    if itemDuration.isFinite, itemDuration > 0 {
-                        self.duration = itemDuration
-                        if abs(self.lastNotifiedDuration - itemDuration) > 0.5 {
-                            self.lastNotifiedDuration = itemDuration
-                            self.onStateChanged?()
-                        }
-                    }
+                    self.applyItemDuration(for: item, generation: self.itemGeneration)
                 }
+            }
+        }
+    }
+
+    /// Resolves the true playback duration and caps the item when AVFoundation reports an
+    /// inflated duration (some YouTube fMP4 streams make AVPlayer report roughly double the
+    /// real length, which used to leave the second half playing as silence). The MP4 `mvhd`
+    /// duration parsed by the stream cache is authoritative; metadata is the fallback.
+    private func applyItemDuration(for item: AVPlayerItem, generation: Int) {
+        guard generation == itemGeneration else { return }
+        let itemDuration = item.duration.seconds
+        let expected = expectedDuration
+        let container = resourceLoader?.parsedDuration
+        let resolved: TimeInterval
+        if let container, container > 0 {
+            resolved = container
+        } else if itemDuration.isFinite, itemDuration > 0 {
+            if expected > 0, itemDuration > expected * 1.5 {
+                resolved = expected
+            } else {
+                resolved = itemDuration
+            }
+        } else if expected > 0 {
+            resolved = expected
+        } else {
+            return
+        }
+        if abs(duration - resolved) > 0.1 {
+            duration = resolved
+            lastNotifiedDuration = resolved
+            onStateChanged?()
+        }
+        if itemDuration.isFinite, itemDuration > resolved + 1.0 {
+            let end = CMTime(seconds: resolved, preferredTimescale: 600)
+            if CMTimeCompare(item.forwardPlaybackEndTime, end) != 0 {
+                item.forwardPlaybackEndTime = end
+                log.info("capped item duration item=\(itemDuration, privacy: .public) resolved=\(resolved, privacy: .public)")
             }
         }
     }
@@ -814,6 +859,13 @@ final class PlaybackController {
                 guard let self else { return }
                 guard generation == self.itemGeneration else { return }
                 self.log.info("item status=\(statusText, privacy: .public) gen=\(generation, privacy: .public) error=\(summary, privacy: .public)")
+                if status == .readyToPlay {
+                    let itemDuration = item.duration.seconds
+                    let container = self.resourceLoader?.parsedDuration ?? -1
+                    self.log.info("duration item=\(itemDuration.isFinite ? itemDuration : -1, privacy: .public) container=\(container, privacy: .public) expected=\(self.expectedDuration, privacy: .public)")
+                    self.applyItemDuration(for: item, generation: generation)
+                    return
+                }
                 guard status == .failed else { return }
                 if eventStatus != 0 || eventDomain != "-" {
                     self.log.error("item errorLog httpStatus=\(eventStatus, privacy: .public) domain=\(eventDomain, privacy: .public) comment=\(eventComment, privacy: .public)")
@@ -842,6 +894,9 @@ final class PlaybackController {
                     self.isPlaying = true
                     self.errorMessage = nil
                     self.updateNowPlayingInfo()
+                } else {
+                    // Re-anchor the widget timer whenever playback pauses, buffers or resumes.
+                    self.onStateChanged?()
                 }
                 self.updateStallWatchdog(waiting: status == .waitingToPlayAtSpecifiedRate)
             }

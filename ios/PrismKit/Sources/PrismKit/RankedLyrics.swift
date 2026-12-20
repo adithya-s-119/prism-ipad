@@ -758,7 +758,13 @@ actor RankedLyricsSources {
 
     static func lineOnly(_ lyrics: Lyrics, source: String) -> Lyrics {
         let lines = lyrics.synced.map {
-            LyricLine(time: $0.time, text: $0.text, endTime: $0.endTime, parts: [])
+            LyricLine(
+                time: $0.time,
+                text: $0.text,
+                endTime: $0.endTime,
+                parts: [],
+                isBackground: $0.isBackground
+            )
         }
         return Lyrics(synced: lines, plain: lyrics.plain, source: source)
     }

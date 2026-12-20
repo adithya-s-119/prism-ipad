@@ -16,6 +16,47 @@ struct KaraokeLyricsView: View {
     @State private var userScrolledRecently = false
     @State private var lineClock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
+    private var groups: [KaraokeLineGroup] {
+        Self.groupLines(lyrics.synced)
+    }
+
+    static func groupLines(_ lines: [LyricLine]) -> [KaraokeLineGroup] {
+        var mainIndices = lines.indices.filter { !lines[$0].isBackground }
+        if mainIndices.isEmpty {
+            mainIndices = Array(lines.indices)
+        }
+        var result = mainIndices.map {
+            KaraokeLineGroup(id: $0, mainIndex: $0, main: lines[$0], backgrounds: [])
+        }
+        let backgroundIndices = lines.indices.filter { lines[$0].isBackground }
+        for backgroundIndex in backgroundIndices {
+            let background = lines[backgroundIndex]
+            var target: Int?
+            for (groupIndex, group) in result.enumerated() {
+                let main = group.main
+                if main.time <= background.time + 0.25 {
+                    if let mainEnd = main.endTime {
+                        if background.time <= mainEnd + 0.75 {
+                            target = groupIndex
+                        }
+                    } else {
+                        target = groupIndex
+                    }
+                }
+            }
+            let destination = target ?? (result.isEmpty ? nil : 0)
+            if let destination {
+                result[destination].backgrounds.append(
+                    KaraokeBackgroundLine(id: backgroundIndex, line: background)
+                )
+            }
+        }
+        for index in result.indices {
+            result[index].backgrounds.sort { $0.line.time < $1.line.time }
+        }
+        return result
+    }
+
     var body: some View {
         GeometryReader { proxy in
             content(size: proxy.size)
@@ -52,27 +93,45 @@ struct KaraokeLyricsView: View {
     private func content(size: CGSize) -> some View {
         let fontSize = min(max(size.width * 0.058, 21), 32)
         let verticalInset = max(size.height * 0.40, 70)
+        let lineGroups = groups
         return ScrollViewReader { proxy in
             ZStack(alignment: .top) {
                 ScrollView {
                     LazyVStack(alignment: .center, spacing: max(fontSize * 0.82, 18)) {
-                        ForEach(Array(lyrics.synced.enumerated()), id: \.offset) { index, line in
-                            Group {
-                                if index == activeIndex {
-                                    ActiveKaraokeLineView(line: line, fontSize: fontSize)
-                                } else {
-                                    StaticKaraokeLineView(
-                                        line: line,
-                                        hasPassed: activeIndex.map { index < $0 } ?? false,
-                                        fontSize: fontSize
-                                    )
+                        ForEach(lineGroups) { group in
+                            VStack(spacing: 4) {
+                                Group {
+                                    if group.mainIndex == activeIndex {
+                                        ActiveKaraokeLineView(line: group.main, fontSize: fontSize)
+                                    } else {
+                                        StaticKaraokeLineView(
+                                            line: group.main,
+                                            hasPassed: activeIndex.map { group.mainIndex < $0 } ?? false,
+                                            fontSize: fontSize
+                                        )
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    model.player.seek(to: max(0, group.main.time + lyricsOffsetMs / 1000.0))
+                                }
+
+                                if !group.backgrounds.isEmpty {
+                                    VStack(spacing: 2) {
+                                        ForEach(group.backgrounds) { background in
+                                            BackgroundKaraokeLineView(
+                                                line: background.line,
+                                                fontSize: max(fontSize * 0.72, 15)
+                                            )
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                model.player.seek(to: max(0, background.line.time + lyricsOffsetMs / 1000.0))
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            .id(index)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                model.player.seek(to: max(0, line.time + lyricsOffsetMs / 1000.0))
-                            }
+                            .id(group.id)
                         }
                     }
                     .padding(.horizontal, 8)
@@ -121,7 +180,7 @@ struct KaraokeLyricsView: View {
 
     static func activeLineIndex(in lines: [LyricLine], time: TimeInterval) -> Int? {
         var result: Int?
-        for (index, line) in lines.enumerated() {
+        for (index, line) in lines.enumerated() where !line.isBackground {
             if line.time <= time + 0.15 {
                 result = index
             } else {
@@ -129,6 +188,72 @@ struct KaraokeLyricsView: View {
             }
         }
         return result
+    }
+}
+
+private struct KaraokeLineGroup: Identifiable {
+    let id: Int
+    let mainIndex: Int
+    let main: LyricLine
+    var backgrounds: [KaraokeBackgroundLine]
+}
+
+private struct KaraokeBackgroundLine: Identifiable {
+    let id: Int
+    let line: LyricLine
+}
+
+/// Overlapping background-vocal line shown beneath its main line, Spicy Lyrics style. It stays
+/// dim until its time range, fills smoothly while sung, and never replaces the main active line.
+private struct BackgroundKaraokeLineView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
+    let line: LyricLine
+    let fontSize: CGFloat
+
+    @State private var liveTime: TimeInterval = 0
+    @State private var clock = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
+
+    private var adjustedTime: TimeInterval {
+        liveTime - lyricsOffsetMs / 1000.0
+    }
+
+    private var isActive: Bool {
+        let starts = line.time <= adjustedTime + 0.15
+        let ends = line.endTime.map { adjustedTime <= $0 + 0.35 } ?? true
+        return starts && ends
+    }
+
+    private var hasPassed: Bool {
+        guard let end = line.endTime else { return false }
+        return adjustedTime > end + 0.35
+    }
+
+    var body: some View {
+        KaraokeLineContent(
+            line: line,
+            time: adjustedTime,
+            isActive: isActive,
+            hasPassed: hasPassed,
+            fontSize: fontSize
+        )
+        .opacity(0.92)
+        .onReceive(clock) { _ in
+            if model.player.isPlaying {
+                liveTime = model.player.livePosition
+            }
+        }
+        .onAppear {
+            liveTime = model.player.livePosition
+        }
+        .onChange(of: model.player.currentTime) { _, _ in
+            if !model.player.isPlaying {
+                liveTime = model.player.livePosition
+            }
+        }
+        .onChange(of: model.player.isPlaying) { _, _ in
+            liveTime = model.player.livePosition
+        }
     }
 }
 

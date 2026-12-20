@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage("accentColorName") private var accentColorName = "Purple"
     @AppStorage("contentLanguage") private var contentLanguage = "en"
     @AppStorage("regionCode") private var regionCode = "US"
+    @AppStorage("navigationPosition") private var navigationPosition = "side"
 
     @State private var cookieInput = ""
     @State private var accountMessage: String?
@@ -214,6 +215,16 @@ struct SettingsView: View {
 
     private var appearanceCard: some View {
         card("Appearance") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Menu position")
+                    .font(.subheadline)
+                Picker("Menu position", selection: $navigationPosition) {
+                    Text("Side").tag("side")
+                    Text("Top").tag("top")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Theme")
                     .font(.subheadline)

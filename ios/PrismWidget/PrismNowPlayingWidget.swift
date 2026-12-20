@@ -280,7 +280,7 @@ struct WidgetProgressWithTimes: View {
                 if let interval = snapshot.playingInterval {
                     Text(timerInterval: interval, countsDown: false)
                 } else {
-                    Text(Self.formatTime(snapshot.position))
+                    Text(Self.formatTime(snapshot.clampedPosition))
                 }
                 Spacer(minLength: 4)
                 Text(Self.formatTime(snapshot.duration))

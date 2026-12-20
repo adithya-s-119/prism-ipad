@@ -250,7 +250,7 @@ final class AppModel {
             title: track.title,
             artist: track.artist,
             album: track.album,
-            isPlaying: player.isPlaying,
+            isPlaying: player.isActivelyPlaying,
             position: max(0, player.livePosition),
             duration: max(player.duration, 0),
             updatedAt: now,

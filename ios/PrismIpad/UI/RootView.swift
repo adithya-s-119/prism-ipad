@@ -234,6 +234,7 @@ struct RootView: View {
     @AppStorage("syncThemeWithArtwork") private var syncThemeWithArtwork = true
     @AppStorage("themeLightPreset") private var themeLightPreset = "PRISM"
     @AppStorage("accentColorName") private var accentColorName = "Purple"
+    @AppStorage("navigationPosition") private var navigationPosition = "side"
     @State private var selection: SidebarSection? = .home
     @State private var showNowPlaying = false
 
@@ -249,22 +250,13 @@ struct RootView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                ForEach(SidebarSection.allCases) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .tag(section)
-                }
+        Group {
+            if navigationPosition == "top" {
+                topNavigationLayout
+            } else {
+                splitNavigationLayout
             }
-            .navigationTitle("Prism")
-            .scrollContentBackground(.hidden)
-            .background(PrismBackground())
-        } detail: {
-            detailView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(PrismBackground())
         }
-        .navigationSplitViewStyle(.balanced)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.player.currentTrack != nil {
                 MiniPlayerBar(showNowPlaying: $showNowPlaying)
@@ -286,6 +278,68 @@ struct RootView: View {
             if url.scheme?.lowercased() == "prism", model.player.currentTrack != nil {
                 showNowPlaying = true
             }
+        }
+    }
+
+    private var splitNavigationLayout: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                ForEach(SidebarSection.allCases) { section in
+                    Label(section.title, systemImage: section.systemImage)
+                        .tag(section)
+                }
+            }
+            .navigationTitle("Prism")
+            .scrollContentBackground(.hidden)
+            .background(PrismBackground())
+        } detail: {
+            detailContent
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var topNavigationLayout: some View {
+        VStack(spacing: 0) {
+            topTabBar
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(PrismBackground())
+    }
+
+    private var detailContent: some View {
+        detailView
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(PrismBackground())
+    }
+
+    private var topTabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SidebarSection.allCases) { section in
+                    let selected = (selection ?? .home).rawValue == section.rawValue
+                    Button {
+                        selection = section
+                    } label: {
+                        Label(section.title, systemImage: section.systemImage)
+                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? themeAccent : Color.primary.opacity(0.82))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(
+                                Capsule().fill(selected ? themeAccent.opacity(0.18) : Color.primary.opacity(0.07))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(section.title)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Divider().opacity(0.35)
         }
     }
 

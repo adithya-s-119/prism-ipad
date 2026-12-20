@@ -22,12 +22,21 @@ public struct LyricLine: Equatable, Hashable, Sendable {
     public let endTime: TimeInterval?
     /// Word/syllable timing when the source provides it (empty for line-synced lyrics).
     public let parts: [LyricPart]
+    /// True for overlapping background-vocal / sub-lyric lines (TTML `ttm:role="x-bg"`).
+    public let isBackground: Bool
 
-    public init(time: TimeInterval, text: String, endTime: TimeInterval? = nil, parts: [LyricPart] = []) {
+    public init(
+        time: TimeInterval,
+        text: String,
+        endTime: TimeInterval? = nil,
+        parts: [LyricPart] = [],
+        isBackground: Bool = false
+    ) {
         self.time = time
         self.text = text
         self.endTime = endTime
         self.parts = parts
+        self.isBackground = isBackground
     }
 
     public var hasTimedParts: Bool { !parts.isEmpty }
@@ -275,6 +284,9 @@ public enum TTMLParser {
         let duration = delegate.bodyDuration
         let sorted = delegate.finishedLines.enumerated().sorted { lhs, rhs in
             if lhs.element.time != rhs.element.time { return lhs.element.time < rhs.element.time }
+            if lhs.element.isBackground != rhs.element.isBackground {
+                return !lhs.element.isBackground
+            }
             return lhs.offset < rhs.offset
         }.map { $0.element }.filter { !$0.text.isEmpty }
         guard !sorted.isEmpty, hasPlausibleTiming(sorted) else { return (Lyrics(), duration) }
@@ -345,17 +357,34 @@ public enum TTMLParser {
         final class SpanState {
             let start: TimeInterval?
             let end: TimeInterval?
-            let isBackground: Bool
+            let isSkipped: Bool
+            let isContainer: Bool
             var text = ""
             var containsTimedChild = false
 
-            init(start: TimeInterval?, end: TimeInterval?, isBackground: Bool) {
+            init(start: TimeInterval?, end: TimeInterval?, isSkipped: Bool, isContainer: Bool = false) {
                 self.start = start
                 self.end = end
-                self.isBackground = isBackground
+                self.isSkipped = isSkipped
+                self.isContainer = isContainer
             }
 
             var isTimed: Bool { start != nil && end != nil }
+        }
+
+        final class BackgroundLineState {
+            let start: TimeInterval?
+            let end: TimeInterval?
+            let fallbackStart: TimeInterval
+            let fallbackEnd: TimeInterval
+            var tokens: [Token] = []
+
+            init(start: TimeInterval?, end: TimeInterval?, fallbackStart: TimeInterval, fallbackEnd: TimeInterval) {
+                self.start = start
+                self.end = end
+                self.fallbackStart = fallbackStart
+                self.fallbackEnd = fallbackEnd
+            }
         }
 
         struct LineState {
@@ -366,6 +395,9 @@ public enum TTMLParser {
         }
 
         private var spanStack: [SpanState] = []
+        private var backgroundSpanStack: [SpanState] = []
+        private var backgroundLine: BackgroundLineState?
+        private var paragraphBackground = false
         private var lineStack: [LineState] = []
         private var inBody = false
         private(set) var bodyDuration: TimeInterval?
@@ -387,25 +419,51 @@ public enum TTMLParser {
             (attribute("role", in: attributes) ?? "").lowercased()
         }
 
-        private func isSkippedRole(_ value: String) -> Bool {
-            value.contains("bg")
-                || value.contains("background")
-                || value.contains("translation")
-                || value.contains("roman")
+        private func isBackgroundRole(_ value: String) -> Bool {
+            value.contains("bg") || value.contains("background")
+        }
+
+        private func isNonVocalRole(_ value: String) -> Bool {
+            value.contains("translation") || value.contains("roman")
         }
 
         private func appendText(_ string: String) {
             guard !lineStack.isEmpty else { return }
+            if let background = backgroundLine {
+                if backgroundSpanStack.count > 1 {
+                    if let top = backgroundSpanStack.last, !top.isSkipped {
+                        top.text += string
+                    }
+                } else {
+                    appendBackgroundPlain(string, to: background)
+                }
+                return
+            }
             if let top = spanStack.last {
-                top.text += string
+                if !top.isSkipped {
+                    top.text += string
+                }
             } else {
                 appendPlain(string)
             }
         }
 
+        private func appendBackgroundPlain(_ string: String, to background: BackgroundLineState) {
+            guard !string.isEmpty else { return }
+            if let last = background.tokens.last, last.start == nil, last.end == nil {
+                background.tokens[background.tokens.count - 1] = Token(
+                    text: last.text + string,
+                    start: nil,
+                    end: nil
+                )
+            } else {
+                background.tokens.append(Token(text: string, start: nil, end: nil))
+            }
+        }
+
         private func appendPlain(_ string: String) {
             guard !lineStack.isEmpty, !string.isEmpty else { return }
-            guard !spanStack.contains(where: { $0.isBackground }) else { return }
+            guard !spanStack.contains(where: { $0.isSkipped }) else { return }
             let index = lineStack.count - 1
             guard !lineStack[index].isBackground else { return }
             if let last = lineStack[index].tokens.last, last.start == nil, last.end == nil {
@@ -438,18 +496,44 @@ public enum TTMLParser {
                 guard inBody else { return }
                 let start = TTMLParser.parseTime(attribute("begin", in: attributeDict) ?? "") ?? 0
                 let end = TTMLParser.parseTime(attribute("end", in: attributeDict) ?? "") ?? start
-                let bg = isSkippedRole(role(in: attributeDict))
+                let bg = isBackgroundRole(role(in: attributeDict))
                 lineStack.append(
                     LineState(start: max(0, start), end: max(start, end), isBackground: bg)
                 )
+                if bg, backgroundLine == nil {
+                    paragraphBackground = true
+                    backgroundLine = BackgroundLineState(
+                        start: start,
+                        end: end,
+                        fallbackStart: start,
+                        fallbackEnd: end
+                    )
+                    backgroundSpanStack = [SpanState(start: start, end: end, isSkipped: false, isContainer: true)]
+                }
             case "span":
                 guard !lineStack.isEmpty else { return }
+                let roleValue = role(in: attributeDict)
                 let start = TTMLParser.parseTime(attribute("begin", in: attributeDict) ?? "")
                 let end = TTMLParser.parseTime(attribute("end", in: attributeDict) ?? "")
-                let bg = isSkippedRole(role(in: attributeDict))
-                    || spanStack.contains { $0.isBackground }
-                    || lineStack[lineStack.count - 1].isBackground
-                spanStack.append(SpanState(start: start, end: end, isBackground: bg))
+                if backgroundLine == nil, isBackgroundRole(roleValue) {
+                    let parent = lineStack[lineStack.count - 1]
+                    backgroundLine = BackgroundLineState(
+                        start: start,
+                        end: end,
+                        fallbackStart: parent.start,
+                        fallbackEnd: parent.end
+                    )
+                    backgroundSpanStack = [SpanState(start: start, end: end, isSkipped: false, isContainer: true)]
+                    return
+                }
+                if backgroundLine != nil {
+                    let skipped = isNonVocalRole(roleValue)
+                        || (backgroundSpanStack.last?.isSkipped ?? false)
+                    backgroundSpanStack.append(SpanState(start: start, end: end, isSkipped: skipped))
+                    return
+                }
+                let skipped = isNonVocalRole(roleValue) || spanStack.contains { $0.isSkipped }
+                spanStack.append(SpanState(start: start, end: end, isSkipped: skipped))
             case "br":
                 guard !lineStack.isEmpty else { return }
                 appendText(" ")
@@ -479,9 +563,31 @@ public enum TTMLParser {
             let name = localName(elementName)
             switch name {
             case "span":
+                if let background = backgroundLine {
+                    guard let span = backgroundSpanStack.popLast() else { return }
+                    if backgroundSpanStack.isEmpty {
+                        finalizeBackground()
+                        return
+                    }
+                    guard !span.isSkipped else { return }
+                    let parent = backgroundSpanStack.last
+                    if span.isTimed, !span.containsTimedChild, let start = span.start, let end = span.end {
+                        background.tokens.append(
+                            Token(text: span.text, start: max(0, start), end: max(start, end))
+                        )
+                        parent?.containsTimedChild = true
+                    } else if span.containsTimedChild {
+                        parent?.containsTimedChild = true
+                    } else if let parent, !parent.isContainer {
+                        parent.text += span.text
+                    } else {
+                        appendBackgroundPlain(span.text, to: background)
+                    }
+                    return
+                }
                 guard !lineStack.isEmpty, let span = spanStack.popLast() else { return }
                 let index = lineStack.count - 1
-                guard !span.isBackground, !lineStack[index].isBackground else { return }
+                guard !span.isSkipped, !lineStack[index].isBackground else { return }
                 if let parent = spanStack.last {
                     if span.isTimed, !span.containsTimedChild, let start = span.start, let end = span.end {
                         lineStack[index].tokens.append(
@@ -490,7 +596,7 @@ public enum TTMLParser {
                         parent.containsTimedChild = true
                     } else if span.containsTimedChild {
                         parent.containsTimedChild = true
-                    } else {
+                    } else if !parent.isSkipped {
                         parent.text += span.text
                     }
                 } else {
@@ -503,6 +609,15 @@ public enum TTMLParser {
                     }
                 }
             case "p":
+                if paragraphBackground {
+                    finalizeBackground()
+                    paragraphBackground = false
+                    _ = lineStack.popLast()
+                    return
+                }
+                if backgroundLine != nil {
+                    finalizeBackground()
+                }
                 guard let state = lineStack.popLast() else { return }
                 guard !state.isBackground else { return }
                 finalize(state)
@@ -511,6 +626,24 @@ public enum TTMLParser {
             default:
                 break
             }
+        }
+
+        private func finalizeBackground() {
+            guard let background = backgroundLine else { return }
+            backgroundLine = nil
+            backgroundSpanStack.removeAll()
+            guard !background.tokens.isEmpty else { return }
+            let timedStarts = background.tokens.compactMap { $0.start }
+            let timedEnds = background.tokens.compactMap { $0.end }
+            let start = background.start ?? timedStarts.min() ?? background.fallbackStart
+            let end = background.end ?? timedEnds.max() ?? background.fallbackEnd
+            let state = LineState(
+                start: max(0, start),
+                end: max(start, end),
+                isBackground: true,
+                tokens: background.tokens
+            )
+            finalize(state)
         }
 
         private struct NormalizedToken {
@@ -616,7 +749,13 @@ public enum TTMLParser {
             }
             let endTime = state.end > state.start ? state.end : nil
             finishedLines.append(
-                LyricLine(time: max(0, state.start), text: fullText, endTime: endTime, parts: parts)
+                LyricLine(
+                    time: max(0, state.start),
+                    text: fullText,
+                    endTime: endTime,
+                    parts: parts,
+                    isBackground: state.isBackground
+                )
             )
         }
     }

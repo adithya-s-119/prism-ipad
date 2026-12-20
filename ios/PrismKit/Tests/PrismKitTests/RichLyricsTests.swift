@@ -61,13 +61,35 @@ final class RichLyricsTests: XCTestCase {
         </div></body></tt>
         """
         let lyrics = TTMLParser.parse(xml)
-        XCTAssertEqual(lyrics.synced.count, 2)
+        XCTAssertEqual(lyrics.synced.count, 3)
         XCTAssertEqual(lyrics.synced[0].text, "Rock & roll tonight")
+        XCTAssertFalse(lyrics.synced[0].isBackground)
         XCTAssertEqual(lyrics.synced[0].parts.map(\.text), ["Rock & roll ", "tonight"])
-        XCTAssertEqual(lyrics.synced[1].text, "Plain line here")
-        XCTAssertEqual(lyrics.synced[1].parts.map(\.text), ["Plain ", "line ", "here"])
-        XCTAssertEqual(lyrics.synced[1].parts[1].time, 3.0, accuracy: 0.0001)
-        XCTAssertEqual(lyrics.synced[1].parts[1].endTime, 3.5, accuracy: 0.0001)
+        XCTAssertTrue(lyrics.synced[1].isBackground)
+        XCTAssertEqual(lyrics.synced[1].text, "(ooh)")
+        XCTAssertEqual(lyrics.synced[1].time, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(lyrics.synced[1].endTime ?? 0, 2.0, accuracy: 0.0001)
+        XCTAssertEqual(lyrics.synced[2].text, "Plain line here")
+        XCTAssertEqual(lyrics.synced[2].parts.map(\.text), ["Plain ", "line ", "here"])
+        XCTAssertEqual(lyrics.synced[2].parts[1].time, 3.0, accuracy: 0.0001)
+        XCTAssertEqual(lyrics.synced[2].parts[1].endTime, 3.5, accuracy: 0.0001)
+    }
+
+    func testTTMLParsesOverlappingBackgroundLyrics() {
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+        <p begin="10.0" end="15.0"><span begin="10.0" end="14.0">Main line</span><span ttm:role="x-bg" begin="11.0" end="13.0"><span begin="11.0" end="12.0">(ooh</span> <span begin="12.0" end="13.0">ah)</span></span></p>
+        </div></body></tt>
+        """
+        let lyrics = TTMLParser.parse(xml)
+        XCTAssertEqual(lyrics.synced.count, 2)
+        XCTAssertEqual(lyrics.synced[0].text, "Main line")
+        XCTAssertFalse(lyrics.synced[0].isBackground)
+        XCTAssertTrue(lyrics.synced[1].isBackground)
+        XCTAssertEqual(lyrics.synced[1].text, "(ooh ah)")
+        XCTAssertEqual(lyrics.synced[1].time, 11.0, accuracy: 0.0001)
+        XCTAssertEqual(lyrics.synced[1].endTime ?? 0, 13.0, accuracy: 0.0001)
+        XCTAssertEqual(lyrics.synced[1].parts.map(\.text), ["(ooh ", "ah)"])
     }
 
     func testTTMLTimeFormats() {

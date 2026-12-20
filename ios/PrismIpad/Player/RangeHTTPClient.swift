@@ -43,7 +43,8 @@ enum RangeHTTPClient {
         url: URL,
         rangeStart: Int64,
         rangeEnd: Int64,
-        timeout: TimeInterval = 25
+        timeout: TimeInterval = 25,
+        redirects: Int = 0
     ) throws -> ParsedResponse {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let host = components.host, !host.isEmpty else {
@@ -158,6 +159,18 @@ enum RangeHTTPClient {
         guard let parsed = parse(buffer) else {
             throw RangeHTTPClientError.invalidResponse
         }
+        if (300..<400).contains(parsed.statusCode),
+           redirects < 4,
+           let location = parsed.headers["location"],
+           let nextURL = URL(string: location, relativeTo: url)?.absoluteURL {
+            return try fetch(
+                url: nextURL,
+                rangeStart: rangeStart,
+                rangeEnd: rangeEnd,
+                timeout: timeout,
+                redirects: redirects + 1
+            )
+        }
         guard (200..<300).contains(parsed.statusCode) else {
             throw RangeHTTPClientError.http(parsed.statusCode)
         }
@@ -173,6 +186,7 @@ enum RangeHTTPClient {
         rangeStart: Int64,
         rangeEnd: Int64,
         timeout: TimeInterval = 25,
+        redirects: Int = 0,
         shouldContinue: @escaping @Sendable () -> Bool,
         onResponse: @escaping @Sendable (ParsedResponse) -> Void,
         onBody: @escaping @Sendable (Data) -> Void
@@ -256,6 +270,7 @@ enum RangeHTTPClient {
         var forwarded = 0
         var done = false
         var finalError: RangeHTTPClientError?
+        var redirectURL: URL?
 
         func finish(_ error: RangeHTTPClientError?) {
             guard !done else { return }
@@ -296,9 +311,36 @@ enum RangeHTTPClient {
                     expectedBodyLength = length
                 }
                 headerParsed = true
+                if (300..<400).contains(status) {
+                    if redirects < 4,
+                       let location = headers["location"],
+                       let resolved = URL(string: location, relativeTo: url)?.absoluteURL {
+                        redirectURL = resolved
+                        finish(nil)
+                        return
+                    }
+                    finish(.http(status))
+                    return
+                }
                 guard (200..<300).contains(status) else {
                     finish(.http(status))
                     return
+                }
+                if rangeStart > 0, status == 200 {
+                    finish(.invalidResponse)
+                    return
+                }
+                if let contentRange = headers["content-range"] {
+                    let lower = contentRange.lowercased()
+                    if lower.hasPrefix("bytes ") {
+                        let spec = contentRange.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                        if let dash = spec.firstIndex(of: "-"),
+                           let value = Int64(spec[..<dash].trimmingCharacters(in: .whitespaces)),
+                           value != rangeStart {
+                            finish(.invalidResponse)
+                            return
+                        }
+                    }
                 }
                 onResponse(ParsedResponse(statusCode: status, headers: headers, body: Data()))
             }
@@ -362,6 +404,19 @@ enum RangeHTTPClient {
             connection.cancel()
             if let finalError {
                 throw finalError
+            }
+            if let redirectURL {
+                try stream(
+                    url: redirectURL,
+                    rangeStart: rangeStart,
+                    rangeEnd: rangeEnd,
+                    timeout: timeout,
+                    redirects: redirects + 1,
+                    shouldContinue: shouldContinue,
+                    onResponse: onResponse,
+                    onBody: onBody
+                )
+                return
             }
             return
         }

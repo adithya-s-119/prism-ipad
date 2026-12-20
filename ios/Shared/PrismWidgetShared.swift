@@ -70,10 +70,16 @@ struct PrismNowPlayingSnapshot: Codable, Equatable, Sendable {
         return !trackId.isEmpty
     }
 
+    /// Seconds into the track, clamped to the known duration.
+    var clampedPosition: Double {
+        guard duration > 0 else { return max(0, position) }
+        return min(max(0, position), duration)
+    }
+
     /// Wall-clock span of the track while it is playing; nil when paused or already past its end.
     var playingInterval: ClosedRange<Date>? {
         guard isPlaying, duration > 0 else { return nil }
-        let start = Date(timeIntervalSince1970: updatedAt - position)
+        let start = Date(timeIntervalSince1970: updatedAt - clampedPosition)
         let end = start.addingTimeInterval(duration)
         return end > Date() ? start...end : nil
     }
@@ -85,7 +91,7 @@ struct PrismNowPlayingSnapshot: Codable, Equatable, Sendable {
 
     var progress: Double {
         guard duration > 0 else { return 0 }
-        return min(max(position / duration, 0), 1)
+        return min(max(clampedPosition / duration, 0), 1)
     }
 }
 
