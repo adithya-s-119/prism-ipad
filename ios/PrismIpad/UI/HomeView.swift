@@ -30,10 +30,14 @@ struct HomeView: View {
                         .padding(.horizontal, 24)
                     }
                     if let feed, !feed.sections.isEmpty {
-                        ForEach(feed.sections) { section in
+                        ForEach(Array(feed.sections.enumerated()), id: \.element.id) { index, section in
                             ShelfView(section: section)
+                            if index == 0 {
+                                MoodTilesRow()
+                            }
                         }
                     } else if feed != nil || (errorText == nil && !isLoading) {
+                        MoodTilesRow()
                         signedOutFallback
                     }
                 }
@@ -42,6 +46,9 @@ struct HomeView: View {
             .navigationTitle("Home")
             .navigationDestination(for: CollectionRoute.self) { route in
                 CollectionView(browseId: route.browseId, fallbackTitle: route.title, params: route.params)
+            }
+            .navigationDestination(for: MoodRoute.self) { route in
+                MoodMixView(tileId: route.tileId)
             }
             .refreshable { await load(force: true) }
             .task { await load() }
