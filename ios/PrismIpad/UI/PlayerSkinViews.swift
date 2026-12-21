@@ -391,17 +391,19 @@ struct CassettePlayerView: View {
             let availH: CGFloat = max(h - 24, 220)
             let moduleWidth: CGFloat = min(availW, availH * 16.0 / 9.0)
             let u: CGFloat = moduleWidth / 100.0
-            ZStack(alignment: .top) {
+            ZStack {
                 deckBackground(ear: ear, w: w, h: h)
                 deckModule(u: u)
                     .frame(width: 100 * u, height: 56.25 * u, alignment: .topLeading)
+            }
+            .overlay(alignment: .top) {
                 LinearGradient(
                     colors: [Color.black.opacity(0.36), Color.black.opacity(0.12), Color.clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .frame(height: 104)
-                .frame(maxWidth: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity)
                 .allowsHitTesting(false)
             }
             .frame(width: w, height: h)
