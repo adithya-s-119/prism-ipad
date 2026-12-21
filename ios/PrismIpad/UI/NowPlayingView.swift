@@ -43,7 +43,6 @@ struct NowPlayingView: View {
                     topBar
                     Spacer(minLength: 0)
                 }
-                .preferredColorScheme(.light)
             } else {
                 GeometryReader { proxy in
                     if let track = model.player.currentTrack {
@@ -240,7 +239,7 @@ struct NowPlayingView: View {
 
     private var topBarIconColor: Color {
         if skin == .nothing { return Color.white.opacity(0.9) }
-        if skin == .cassette { return Color.black.opacity(0.72) }
+        if skin == .cassette { return Color.white.opacity(0.92) }
         return Color.primary.opacity(0.9)
     }
 
@@ -249,9 +248,9 @@ struct NowPlayingView: View {
         let isLiquid = (GlassStyle(rawValue: glassStyle) ?? .off).isLiquid
         if skin == .cassette {
             Circle()
-                .fill(Color.white.opacity(0.55))
-                .overlay(Circle().stroke(Color.black.opacity(0.14), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                .fill(Color.black.opacity(0.38))
+                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         } else if isLiquid, #available(iOS 26.0, *) {
             Circle()
                 .fill(Color.clear)
