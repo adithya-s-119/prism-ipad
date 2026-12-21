@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage("romanizeLyrics") private var romanizeLyrics = false
     @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
     @AppStorage("playerSkin") private var playerSkin = PlayerSkin.apple.rawValue
+    @AppStorage("kineticStyle") private var kineticStyle = KineticStyleChoice.auto.rawValue
+    @AppStorage("kineticMotionLevel") private var kineticMotionLevel = "calm"
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
     @AppStorage("glassStyle") private var glassStyle = GlassStyle.off.rawValue
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
@@ -28,6 +30,7 @@ struct SettingsView: View {
     @State private var cookieInput = ""
     @State private var accountMessage: String?
     @State private var showWebSignIn = false
+    @State private var showImmersive = false
     @State private var showCookieFallback = false
     @State private var confirmAction: LibraryResetAction?
 
@@ -86,6 +89,9 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showWebSignIn) {
             WebSignInSheet()
+        }
+        .fullScreenCover(isPresented: $showImmersive) {
+            ImmersiveView()
         }
         .confirmationDialog(
             confirmAction?.title ?? "",
@@ -450,9 +456,36 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Immersive kinetic lyrics")
+                    .font(.subheadline)
+                Picker("Immersive kinetic lyrics", selection: $kineticStyle) {
+                    ForEach(KineticStyleChoice.allCases) { choice in
+                        Text(choice.title).tag(choice.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Kinetic motion")
+                    .font(.subheadline)
+                Picker("Kinetic motion", selection: $kineticMotionLevel) {
+                    Text("Calm").tag("calm")
+                    Text("Lively").tag("lively")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            Button {
+                showImmersive = true
+            } label: {
+                Label("Open Immersive Mode", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .glassButtonStyle()
             Toggle("Show recently played on Home", isOn: $showHomeHistory)
             Toggle("Autoplay radio when the queue ends", isOn: $autoplayEnabled)
-            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume uses the iPad's system volume, so it matches the hardware buttons and Control Center. Autoplay adds similar songs from YouTube Music radio when the queue runs out. Progress bar chooses the player's scrubber look: Hairline, Bold, Thumb, Wave (an animated waveform) or Ribbons (flowing strands over the played part).")
+            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume uses the iPad's system volume, so it matches the hardware buttons and Control Center. Autoplay adds similar songs from YouTube Music radio when the queue runs out. Progress bar chooses the player's scrubber look: Hairline, Bold, Thumb, Wave (an animated waveform) or Ribbons (flowing strands over the played part). Immersive mode opens from the expand button in the player (or the button above): a clock stage, big lyrics, kinetic word-by-word lyrics and an artwork view in your player style. Kinetic lyrics can follow the song's mood automatically or use Edit, Lens, Dust, Typewriter, Fade or Cascade; Calm and Lively scale the camera motion, and Reduce Motion turns it off.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

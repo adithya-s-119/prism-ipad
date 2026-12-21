@@ -23,6 +23,7 @@ struct NowPlayingView: View {
     @State private var editingTime: TimeInterval = 0
     @State private var showLyricsSearch = false
     @State private var showQueue = false
+    @State private var showImmersive = false
 
     private var skin: PlayerSkin {
         PlayerSkin(rawValue: playerSkin) ?? .apple
@@ -67,6 +68,9 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showQueue) {
             PlaybackQueueSheet()
         }
+        .fullScreenCover(isPresented: $showImmersive) {
+            ImmersiveView()
+        }
     }
 
     private var themeAccent: Color {
@@ -85,7 +89,17 @@ struct NowPlayingView: View {
     private var skinBackground: some View {
         switch skin {
         case .nothing:
-            Color.black.ignoresSafeArea()
+            ZStack {
+                Color.black
+                DotGridBackground()
+                RadialGradient(
+                    colors: [Color.clear, Color.black.opacity(0.6)],
+                    center: .center,
+                    startRadius: 80,
+                    endRadius: 520
+                )
+            }
+            .ignoresSafeArea()
         case .cassette:
             ZStack {
                 Color(red: 0.055, green: 0.055, blue: 0.062)
@@ -158,6 +172,18 @@ struct NowPlayingView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
                 Spacer(minLength: 8)
+                Button {
+                    showImmersive = true
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(skin == .nothing ? Color.white.opacity(0.9) : Color.primary.opacity(0.9))
+                        .frame(width: 40, height: 40)
+                        .background { backButtonBackground }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Immersive mode")
             }
         }
         .padding(.horizontal, 20)
@@ -264,37 +290,39 @@ struct NowPlayingView: View {
         let tracks = model.player.queue.tracks
         let index = model.player.queue.currentIndex ?? 0
         return GeometryReader { proxy in
-            let side = min(
-                proxy.size.width * (compact ? 0.46 : 0.40),
-                proxy.size.height * 0.58,
-                340
-            )
+            // Dot-Play: tall 5:7 cards (width = height * 0.715), up to three each side, the
+            // whole fan scaled as one to fit the room it has.
+            let visible = 3
+            let baseHeight = min(max(proxy.size.height * 0.60, 280), 560)
+            let baseWidth = baseHeight * 0.715
+            let span = baseWidth * (2 * (0.66 + CGFloat(visible - 1) * 0.5) + 0.9)
+            let fit = min(1, proxy.size.width / max(span, 1), proxy.size.height / max(baseHeight * 1.06, 1))
             ZStack {
-                ForEach(-2...2, id: \.self) { offset in
+                ForEach(-visible...visible, id: \.self) { offset in
                     let target = index + offset
                     if tracks.indices.contains(target) {
                         let cardTrack = tracks[target]
                         let a = abs(offset)
                         let sign = offset == 0 ? 0.0 : (offset > 0 ? 1.0 : -1.0)
-                        let x: CGFloat = offset == 0
-                            ? 0
-                            : CGFloat(sign * (0.66 + Double(a - 1) * 0.5)) * side
+                        let x = offset == 0
+                            ? CGFloat(0)
+                            : CGFloat(sign * (0.66 + Double(a - 1) * 0.5)) * baseWidth
                         let rotate = offset == 0 ? 0.0 : -sign * (30.0 + Double(min(a - 1, 2)) * 4.0)
-                        let scale = CGFloat(1.0 - Double(min(a, 3)) * 0.075)
-                        flowCard(cardTrack: cardTrack, side: side, isFront: offset == 0)
+                        let scale = CGFloat(1.0 - Double(min(a, visible + 1)) * 0.075)
+                        flowCard(cardTrack: cardTrack, cardWidth: baseWidth, cardHeight: baseHeight, isFront: offset == 0)
                             .rotation3DEffect(
                                 .degrees(rotate),
                                 axis: (x: 0, y: 1, z: 0),
                                 anchor: .center,
-                                perspective: 0.7
+                                perspective: 0.66
                             )
                             .scaleEffect(scale)
                             .offset(x: x, y: 0)
                             .zIndex(Double(20 - a))
-                            .opacity(a > 2 ? 0 : 1)
+                            .opacity(a > visible ? 0 : 1)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .fill(Color.black.opacity(Double(min(a, 2)) * 0.10))
+                                RoundedRectangle(cornerRadius: baseHeight * 0.052, style: .continuous)
+                                    .fill(Color.black.opacity(Double(min(a, visible)) * 0.10))
                             )
                             .onTapGesture {
                                 if offset == 0 {
@@ -306,46 +334,89 @@ struct NowPlayingView: View {
                     }
                 }
             }
+            .scaleEffect(fit)
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .animation(.spring(response: 0.5, dampingFraction: 0.82), value: track.videoId)
+            .animation(.spring(response: 0.56, dampingFraction: 0.84), value: track.videoId)
         }
     }
 
-    private func flowCard(cardTrack: Track, side: CGFloat, isFront: Bool) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            ArtworkView(url: cardTrack.thumbnailURL, size: side, cornerRadius: 16)
-            if isFront {
+    private func flowCard(cardTrack: Track, cardWidth: CGFloat, cardHeight: CGFloat, isFront: Bool) -> some View {
+        let radius = cardHeight * 0.052
+        let bezel = cardHeight * 0.007
+        return ZStack(alignment: .bottomLeading) {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 42 / 255, green: 43 / 255, blue: 48 / 255),
+                            Color(red: 12 / 255, green: 12 / 255, blue: 15 / 255),
+                            Color(red: 8 / 255, green: 8 / 255, blue: 10 / 255),
+                            Color(red: 29 / 255, green: 30 / 255, blue: 34 / 255)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            ZStack(alignment: .bottomLeading) {
+                FillArtwork(url: cardTrack.thumbnailURL)
+                    .frame(width: cardWidth - bezel * 2, height: cardHeight - bezel * 2)
+                    .clipped()
                 LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.68)],
-                    startPoint: .center,
+                    stops: [
+                        .init(color: .clear, location: 0.66),
+                        .init(color: Color.black.opacity(0.22), location: 0.82),
+                        .init(color: Color.black.opacity(0.50), location: 1.0)
+                    ],
+                    startPoint: .top,
                     endPoint: .bottom
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(cardTrack.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(cardTrack.artist)
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(1)
+                if isFront {
+                    VStack(alignment: .leading, spacing: max(cardHeight * 0.005, 1)) {
+                        Text(cardTrack.title)
+                            .font(.system(size: max(cardHeight * 0.058, 10), weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.96))
+                            .lineLimit(1)
+                        Text(cardTrack.artist)
+                            .font(.system(size: max(cardHeight * 0.046, 9), weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, cardHeight * 0.04)
+                    .padding(.bottom, cardHeight * 0.045)
+                    .shadow(color: .black.opacity(0.55), radius: 4, y: 2)
                 }
-                .padding(10)
+            }
+            .frame(width: cardWidth - bezel * 2, height: cardHeight - bezel * 2)
+            .clipShape(RoundedRectangle(cornerRadius: radius - bezel, style: .continuous))
+            .padding(bezel)
+            if isFront {
+                VStack {
+                    HStack {
+                        Spacer()
+                        FlowEqualizerBars(isPlaying: model.player.isPlaying)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Color(red: 10 / 255, green: 10 / 255, blue: 12 / 255).opacity(0.62)))
+                            .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.8))
+                    }
+                    Spacer()
+                }
+                .padding(cardHeight * 0.04)
             }
         }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(
-            color: .black.opacity(isFront ? 0.55 : 0.35),
-            radius: isFront ? 22 : 12,
-            y: isFront ? 12 : 6
+        .frame(width: cardWidth, height: cardHeight)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
+        .shadow(color: .black.opacity(isFront ? 0.55 : 0.35), radius: isFront ? 20 : 12, y: isFront ? 14 : 8)
     }
 
     private func flowBar(track: Track, width: CGFloat) -> some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 8) {
+        HStack(spacing: 12) {
+            // Left: transport
+            HStack(spacing: 2) {
                 Button {
                     Task { await model.player.previous() }
                 } label: {
@@ -376,48 +447,64 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Next")
+            }
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.16))
-                    .frame(width: 1, height: 24)
-
-                ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 30, cornerRadius: 6)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(track.artist)
-                        .font(.caption2)
+            // Center chip: cover, title/artist, time, more, progress line
+            VStack(spacing: 2) {
+                HStack(spacing: 8) {
+                    ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 28, cornerRadius: 6)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(track.artist)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text("\(Self.timeString(isEditingTime ? editingTime : model.player.currentTime)) / \(Self.timeString(model.player.duration))")
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    menuButton(track: track)
                 }
-                Spacer(minLength: 6)
-                Text("\(Self.timeString(isEditingTime ? editingTime : model.player.currentTime)) / \(Self.timeString(model.player.duration))")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                menuButton(track: track)
+                PrismProgressBar(
+                    value: displayedProgress,
+                    style: .hairline,
+                    isPlaying: model.player.isPlaying && !isEditingTime,
+                    accent: themeAccent,
+                    seed: track.videoId,
+                    reduceMotion: reduceMotion,
+                    height: 12,
+                    onScrub: previewSeek,
+                    onCommit: commitSeek
+                )
+                .padding(.horizontal, 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.8))
+
+            // Right: lyrics, queue, volume
+            HStack(spacing: 4) {
                 lyricsToggleButton
                 queueButton
+                HStack(spacing: 4) {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    SystemVolumeSlider()
+                        .frame(width: 68, height: 26)
+                }
             }
-            PrismProgressBar(
-                value: displayedProgress,
-                style: .hairline,
-                isPlaying: model.player.isPlaying && !isEditingTime,
-                accent: themeAccent,
-                seed: track.videoId,
-                reduceMotion: reduceMotion,
-                height: 14,
-                onScrub: previewSeek,
-                onCommit: commitSeek
-            )
-            .padding(.horizontal, 6)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(width: width)
-        .glassSurface(cornerRadius: 30)
+        .playerGlassSurface(cornerRadius: 32)
     }
 
     // MARK: - Nothing skin
@@ -570,7 +657,7 @@ struct NowPlayingView: View {
         let lyricsBeside = model.player.lyricsEnabled
         let columnWidth = min(max(size.width * (lyricsBeside ? 0.38 : 0.5), 280), 460)
         let recordSize = min(columnWidth, max(size.height * 0.46, 180))
-        let artWidth = max(columnWidth, recordSize * 1.28)
+        let cream = Color(red: 239 / 255, green: 227 / 255, blue: 203 / 255)
         return VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 24) {
                 if !lyricsBeside { Spacer(minLength: 0) }
@@ -582,20 +669,20 @@ struct NowPlayingView: View {
                         progress: displayedProgress,
                         reduceMotion: reduceMotion
                     )
-                    .frame(width: artWidth, height: recordSize)
+                    .frame(width: recordSize, height: recordSize)
                     VStack(spacing: 3) {
                         Text(track.title)
-                            .font(.system(size: 28, weight: .semibold, design: .serif))
-                            .foregroundStyle(.primary)
+                            .font(.system(size: 28, weight: .regular, design: .serif))
+                            .foregroundStyle(cream)
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                         Text(track.artist.lowercased())
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(cream.opacity(0.8))
                             .lineLimit(1)
                     }
                 }
-                .frame(width: artWidth)
+                .frame(width: max(columnWidth, recordSize))
                 if lyricsBeside {
                     lyricsArea(track: track)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -611,7 +698,8 @@ struct NowPlayingView: View {
     }
 
     private func vinylDock(track: Track, width: CGFloat) -> some View {
-        VStack(spacing: 8) {
+        let cream = Color(red: 239 / 255, green: 227 / 255, blue: 203 / 255)
+        return VStack(spacing: 8) {
             progressSection
                 .frame(width: width - 32)
             transportRow
@@ -632,7 +720,14 @@ struct NowPlayingView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(width: width)
-        .glassSurface(cornerRadius: 28)
+        .playerGlassSurface(
+            cornerRadius: 28,
+            tint: Color(red: 38 / 255, green: 26 / 255, blue: 16 / 255).opacity(0.42)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(cream.opacity(0.18), lineWidth: 1)
+        )
     }
 
     @ViewBuilder
@@ -909,6 +1004,11 @@ struct NowPlayingView: View {
                         systemImage: "textformat.abc"
                     )
                 }
+            }
+            Button {
+                showImmersive = true
+            } label: {
+                Label("Immersive Mode", systemImage: "arrow.up.left.and.arrow.down.right")
             }
             Button {
                 showLyricsSearch = true

@@ -12,6 +12,7 @@ struct KaraokeLyricsView: View {
     /// Optional Latin-letter romanization per synced line (nil entries are already Latin or
     /// couldn't be romanized). Shown as a smaller line under the original when provided.
     var romanized: [String?]? = nil
+    var maxFontSize: CGFloat = 38
 
     @Environment(AppModel.self) private var model
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
@@ -98,7 +99,7 @@ struct KaraokeLyricsView: View {
     }
 
     private func content(size: CGSize) -> some View {
-        let fontSize = min(max(size.width * 0.06, 22), 38)
+        let fontSize = min(max(size.width * 0.06, 22), maxFontSize)
         let verticalInset = max(size.height * 0.40, 70)
         let lineGroups = groups
         return ScrollViewReader { proxy in
