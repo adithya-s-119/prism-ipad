@@ -365,7 +365,7 @@ struct EditCardView: View {
     }
 }
 
-private enum EditWordState {
+private enum EditWordState: Equatable {
     case past
     case active
     case future

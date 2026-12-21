@@ -172,7 +172,7 @@ struct ImmersiveView: View {
         .onAppear {
             model.loadArtworkAndPalette(for: model.player.currentTrack)
             if let track = model.player.currentTrack {
-                model.player.loadLyricsIfNeeded(for: track)
+                model.player.loadLyricsIfNeeded(for: track, force: true)
                 loadMood(for: track)
             }
             scheduleHide()
@@ -180,14 +180,14 @@ struct ImmersiveView: View {
         .onChange(of: model.player.currentTrack) { _, track in
             model.loadArtworkAndPalette(for: track)
             if let track {
-                model.player.loadLyricsIfNeeded(for: track)
+                model.player.loadLyricsIfNeeded(for: track, force: true)
                 loadMood(for: track)
             }
             scheduleHide()
         }
         .onChange(of: viewRaw) { _, _ in
             if let track = model.player.currentTrack {
-                model.player.loadLyricsIfNeeded(for: track)
+                model.player.loadLyricsIfNeeded(for: track, force: true)
             }
             scheduleHide()
         }
@@ -667,7 +667,7 @@ private struct CornerClockView: View {
                     .kerning(skin == .cassette ? minDim * 0.003 : 0)
                     .foregroundStyle(ink.opacity(0.55))
             }
-            .shadow(color: skin == .cassette ? ink.opacity(0.4) : .black.opacity(0.45), radius: 10, y: 3)
+            .shadow(color: skin == .cassette ? ink.opacity(0.4) : Color.black.opacity(0.45), radius: 10, y: 3)
         }
     }
 

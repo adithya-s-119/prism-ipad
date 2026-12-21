@@ -890,12 +890,17 @@ private struct CassetteReelWindow: View {
     let reduceMotion: Bool
 
     var body: some View {
-        let hubRadius = 4.6 * u
-        let fullRadius = 17 * u
-        let p = min(max(progress, 0), 1)
-        let leftRadius = sqrt(hubRadius * hubRadius + (fullRadius * fullRadius - hubRadius * hubRadius) * (1 - p))
-        let rightRadius = sqrt(hubRadius * hubRadius + (fullRadius * fullRadius - hubRadius * hubRadius) * p)
-        let hubSize = 9.2 * u
+        let hubRadius: CGFloat = 4.6 * u
+        let fullRadius: CGFloat = 17 * u
+        let p: Double = min(max(progress, 0), 1)
+        let hubSq: CGFloat = hubRadius * hubRadius
+        let fullSq: CGFloat = fullRadius * fullRadius
+        let spread: CGFloat = fullSq - hubSq
+        let leftShare: CGFloat = CGFloat(1 - p)
+        let rightShare: CGFloat = CGFloat(p)
+        let leftRadius: CGFloat = sqrt(hubSq + spread * leftShare)
+        let rightRadius: CGFloat = sqrt(hubSq + spread * rightShare)
+        let hubSize: CGFloat = 9.2 * u
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying || reduceMotion)) { context in
             let angle: Double = {
                 guard isPlaying, !reduceMotion else { return 0 }

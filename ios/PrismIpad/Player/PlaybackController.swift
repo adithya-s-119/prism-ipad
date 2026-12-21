@@ -1243,8 +1243,8 @@ final class PlaybackController {
 
     // MARK: - Lyrics loading
 
-    private func loadLyricsIfNeeded(for track: Track) {
-        guard lyricsEnabled else { return }
+    func loadLyricsIfNeeded(for track: Track, force: Bool = false) {
+        guard lyricsEnabled || force else { return }
         if lyricsLoadedTrackId == track.videoId {
             isLoadingLyrics = false
             return
