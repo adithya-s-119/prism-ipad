@@ -64,6 +64,13 @@ struct ImmersiveView: View {
         }
     }
 
+    /// Kinetic lyrics stay white/cream for body text on every skin (including Cassette, whose
+    /// amber phosphor ink would otherwise turn every kinetic word yellow); colour comes from
+    /// the cover accent.
+    private var kineticInk: Color {
+        skin == .vinyl ? inkColor : .white
+    }
+
     private var hasSyncedLyrics: Bool {
         model.player.lyrics?.isSynced == true
     }
@@ -115,16 +122,21 @@ struct ImmersiveView: View {
     }
 
     private func accentForMood(_ mood: KineticMood) -> Color {
-        guard let palette = model.artworkPalette else { return mood.accent }
-        // palette.colors is sorted by hue for gradients, so use the palette's most prominent
-        // swatch (primary, then secondary) for the accent instead of the lowest-hue colour
-        // (which often picked orange/yellow out of covers that also had reds).
-        var candidates: [RGBColor] = [palette.primary, palette.secondary]
-        candidates.append(contentsOf: palette.colors)
-        guard let best = candidates.first(where: { $0.hsb.s >= 0.15 }) else { return mood.accent }
+        // While the cover palette is still loading, use Dot-Play's neutral accent instead of a
+        // mood colour that can read as yellow for every song.
+        guard let palette = model.artworkPalette else { return Color(white: 0.92) }
+        var pool: [RGBColor] = [palette.primary, palette.secondary]
+        pool.append(contentsOf: palette.colors)
+        let vivid = pool.filter { $0.hsb.s >= 0.20 }
+        let scored = vivid.max { a, b in
+            let sa = a.hsb.s * 0.75 + a.hsb.b * 0.25
+            let sb = b.hsb.s * 0.75 + b.hsb.b * 0.25
+            return sa < sb
+        }
+        let best = scored ?? palette.primary
         let hsb = best.hsb
-        let saturation = min(max(hsb.s * 1.15, 0.35), 0.85)
-        let brightness = max(hsb.b, 0.80)
+        let saturation = min(max(hsb.s * 1.10, 0.35), 0.90)
+        let brightness = max(hsb.b, 0.82)
         return RGBColor(hue: hsb.h, saturation: saturation, brightness: brightness).color
     }
 
@@ -239,7 +251,7 @@ struct ImmersiveView: View {
                     style: resolvedStyle,
                     mood: resolvedMood,
                     accent: accentForMood(resolvedMood),
-                    ink: inkColor,
+                    ink: kineticInk,
                     motionAmount: motionAmount,
                     reduceMotion: reduceMotion
                 )
