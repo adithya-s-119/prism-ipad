@@ -589,28 +589,11 @@ struct NowPlayingView: View {
 
     private var volumeRow: some View {
         HStack(spacing: 8) {
-            Button {
-                model.player.toggleMute()
-            } label: {
-                Image(systemName: model.player.volume <= 0.001 ? "speaker.slash.fill" : "speaker.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.player.volume <= 0.001 ? "Unmute" : "Mute")
-
-            Slider(
-                value: Binding(
-                    get: { model.player.volume },
-                    set: { model.player.setVolume($0) }
-                ),
-                in: 0...1
-            )
-            .tint(themeAccent)
-            .accessibilityLabel("Volume")
-
+            Image(systemName: "speaker.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            SystemVolumeSlider()
+                .frame(height: 32)
             Image(systemName: "speaker.wave.3.fill")
                 .font(.caption)
                 .foregroundStyle(.secondary)

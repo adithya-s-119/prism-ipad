@@ -17,7 +17,6 @@ final class PlaybackController {
     private(set) var duration: TimeInterval = 0
     private(set) var lyrics: Lyrics?
     private(set) var isLoadingLyrics = false
-    private(set) var volume: Float = 1.0
     private(set) var sleepTimerEndsAt: Date?
     private(set) var stopAfterCurrentTrack = false
     var errorMessage: String?
@@ -45,11 +44,12 @@ final class PlaybackController {
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private var manualLyricsTrackId: String?
+    @ObservationIgnored private var lyricsLoadedTrackId: String?
+    @ObservationIgnored private var lyricsTaskTrackId: String?
     @ObservationIgnored private var retryCount = 0
     @ObservationIgnored private var itemGeneration = 0
     @ObservationIgnored private var isHandlingFailure = false
     @ObservationIgnored private var resourceLoader: StreamResourceLoader?
-    @ObservationIgnored private var lastNonZeroVolume: Float = 1.0
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
     @ObservationIgnored private var nowPlayingArtworkToken = 0
@@ -79,15 +79,9 @@ final class PlaybackController {
         self.client = client
         self.resolver = resolver
         self.lyricsClient = lyricsClient
-        let storedVolume: Float
-        if UserDefaults.standard.object(forKey: "playerVolume") != nil {
-            storedVolume = min(max(Float(UserDefaults.standard.double(forKey: "playerVolume")), 0), 1)
-        } else {
-            storedVolume = 1.0
-        }
-        volume = storedVolume
-        player.volume = storedVolume
-        lastNonZeroVolume = storedVolume > 0.001 ? storedVolume : 1.0
+        // Volume is the iPad's system volume (MPVolumeView); keep AVPlayer at unity so there is
+        // no second, app-only volume level.
+        player.volume = 1.0
         player.automaticallyWaitsToMinimizeStalling = true
         configureTimeObserver()
         configureTimeControlObserver()
@@ -291,30 +285,6 @@ final class PlaybackController {
         updateNowPlayingInfo()
     }
 
-    // MARK: - Volume
-
-    func setVolume(_ value: Float) {
-        let clamped = min(max(value, 0), 1)
-        volume = clamped
-        player.volume = clamped
-        if clamped > 0.001 {
-            lastNonZeroVolume = clamped
-        }
-        UserDefaults.standard.set(Double(clamped), forKey: "playerVolume")
-    }
-
-    func toggleMute() {
-        if volume > 0.001 {
-            lastNonZeroVolume = volume
-            volume = 0
-            player.volume = 0
-            UserDefaults.standard.set(0.0, forKey: "playerVolume")
-        } else {
-            let restored = lastNonZeroVolume > 0.01 ? lastNonZeroVolume : 1.0
-            setVolume(restored)
-        }
-    }
-
     // MARK: - Lyrics
 
     func searchLyrics(query: String, artist: String?) async -> [LyricsSearchResult] {
@@ -328,7 +298,9 @@ final class PlaybackController {
         }
         manualLyricsTrackId = currentTrack?.videoId
         lyricsTask?.cancel()
+        lyricsTaskTrackId = nil
         isLoadingLyrics = false
+        lyricsLoadedTrackId = currentTrack?.videoId
         lyrics = result.synced
     }
 
@@ -339,11 +311,9 @@ final class PlaybackController {
         guard changed, let track = currentTrack else { return }
         if enabled {
             loadLyricsIfNeeded(for: track)
-        } else {
-            lyricsTask?.cancel()
-            isLoadingLyrics = false
-            lyrics = nil
         }
+        // Turning lyrics off keeps the loaded lyrics (and any in-flight fetch) in memory, so
+        // turning them back on is instant instead of reloading as if for the first time.
     }
 
     // MARK: - Track loading
@@ -365,6 +335,8 @@ final class PlaybackController {
         duration = expectedDuration
         retryCount = 0
         manualLyricsTrackId = nil
+        lyricsLoadedTrackId = nil
+        lyricsTaskTrackId = nil
         lyrics = nil
         errorMessage = nil
         nowPlayingArtworkKey = nil
@@ -1047,19 +1019,27 @@ final class PlaybackController {
     // MARK: - Lyrics loading
 
     private func loadLyricsIfNeeded(for track: Track) {
-        lyricsTask?.cancel()
-        guard lyricsEnabled else {
-            lyrics = nil
+        guard lyricsEnabled else { return }
+        if lyricsLoadedTrackId == track.videoId {
             isLoadingLyrics = false
             return
         }
+        if lyricsTaskTrackId == track.videoId {
+            // A fetch for this track is already running (for example toggled off and on mid-load).
+            isLoadingLyrics = true
+            return
+        }
+        lyricsTask?.cancel()
         isLoadingLyrics = true
+        lyricsTaskTrackId = track.videoId
         lyricsTask = Task { [weak self] in
             guard let self else { return }
             let fetched = try? await self.lyricsClient.lyrics(for: track)
             guard !Task.isCancelled else { return }
             guard self.currentTrack?.videoId == track.videoId else { return }
             guard self.manualLyricsTrackId != track.videoId else { return }
+            self.lyricsTaskTrackId = nil
+            self.lyricsLoadedTrackId = track.videoId
             self.isLoadingLyrics = false
             self.lyrics = fetched
         }

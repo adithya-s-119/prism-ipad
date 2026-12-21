@@ -413,21 +413,18 @@ struct SettingsView: View {
                 .labelsHidden()
             }
             HStack(spacing: 10) {
-                Image(systemName: "speaker.wave.2.fill")
+                Image(systemName: "speaker.fill")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Slider(
-                    value: Binding(
-                        get: { model.player.volume },
-                        set: { model.player.setVolume($0) }
-                    ),
-                    in: 0...1
-                )
-                .accessibilityLabel("Volume")
+                SystemVolumeSlider()
+                    .frame(height: 32)
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Toggle("Show recently played on Home", isOn: $showHomeHistory)
             Toggle("Autoplay radio when the queue ends", isOn: $autoplayEnabled)
-            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume applies to Prism's playback and is remembered. Autoplay adds similar songs from YouTube Music radio when the queue runs out.")
+            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume uses the iPad's system volume, so it matches the hardware buttons and Control Center. Autoplay adds similar songs from YouTube Music radio when the queue runs out.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
