@@ -15,6 +15,9 @@ struct NowPlayingView: View {
     @AppStorage("accentColorName") private var accentColorName = "Purple"
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
+    @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
+    @AppStorage("reduceMotion") private var reduceMotion = false
+    @AppStorage("glassStyle") private var glassStyle = GlassStyle.off.rawValue
     @State private var isEditingTime = false
     @State private var editingTime: TimeInterval = 0
     @State private var showLyricsSearch = false
@@ -101,18 +104,21 @@ struct NowPlayingView: View {
                 Button {
                     dismiss()
                 } label: {
-                    Label("Back", systemImage: "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .labelStyle(.titleAndIcon)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.9))
+                        .frame(width: 40, height: 40)
+                        .background { backButtonBackground }
+                        .contentShape(Circle())
                 }
-                .glassButtonStyle()
+                .buttonStyle(.plain)
                 .accessibilityLabel("Back")
                 Spacer(minLength: 8)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 24)
@@ -122,6 +128,27 @@ struct NowPlayingView: View {
                     }
                 }
         )
+    }
+
+    @ViewBuilder
+    private var backButtonBackground: some View {
+        let isLiquid = (GlassStyle(rawValue: glassStyle) ?? .off).isLiquid
+        if isLiquid, #available(iOS 26.0, *) {
+            Circle()
+                .fill(Color.clear)
+                .glassEffect(.regular, in: Circle())
+        } else {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .overlay(Circle().fill(Color.black.opacity(colorScheme == .dark ? 0.16 : 0.0)))
+                .overlay(
+                    Circle().strokeBorder(
+                        Color.white.opacity(colorScheme == .dark ? 0.16 : 0.45),
+                        lineWidth: 0.8
+                    )
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 8, y: 3)
+        }
     }
 
     // MARK: - Layouts
@@ -391,6 +418,16 @@ struct NowPlayingView: View {
             } label: {
                 Label("Lyrics Sync", systemImage: "waveform")
             }
+            if model.player.canRomanizeCurrentLyrics {
+                Button {
+                    model.player.setRomanizeLyrics(!model.player.romanizeLyrics)
+                } label: {
+                    Label(
+                        model.player.romanizeLyrics ? "Hide Romanization" : "Romanize Lyrics",
+                        systemImage: "textformat.abc"
+                    )
+                }
+            }
             Button {
                 showLyricsSearch = true
             } label: {
@@ -470,32 +507,41 @@ struct NowPlayingView: View {
 
     // MARK: - Progress
 
+    private var displayedProgress: Double {
+        let duration = model.player.duration
+        guard duration > 0 else { return 0 }
+        let current = isEditingTime ? editingTime : model.player.currentTime
+        return min(max(current / duration, 0), 1)
+    }
+
     private var progressSection: some View {
-        VStack(spacing: 3) {
-            Slider(
-                value: Binding(
-                    get: {
-                        isEditingTime
-                            ? editingTime
-                            : min(model.player.currentTime, max(model.player.duration, 0.1))
-                    },
-                    set: { newValue in
-                        isEditingTime = true
-                        editingTime = newValue
-                    }
-                ),
-                in: 0...max(model.player.duration, 0.1),
-                onEditingChanged: { editing in
-                    if editing {
-                        isEditingTime = true
-                        editingTime = model.player.currentTime
-                    } else {
-                        model.player.seek(to: editingTime)
+        VStack(spacing: 1) {
+            PrismProgressBar(
+                value: displayedProgress,
+                style: PrismProgressStyle(rawValue: progressBarStyle) ?? .hairline,
+                isPlaying: model.player.isPlaying && !isEditingTime,
+                accent: themeAccent,
+                seed: model.player.currentTrack?.videoId ?? "",
+                reduceMotion: reduceMotion,
+                onScrub: { fraction in
+                    let duration = model.player.duration
+                    guard duration > 0 else { return }
+                    isEditingTime = true
+                    editingTime = fraction * duration
+                },
+                onCommit: { fraction in
+                    let duration = model.player.duration
+                    guard duration > 0 else {
                         isEditingTime = false
+                        return
                     }
+                    let target = fraction * duration
+                    editingTime = target
+                    model.player.seek(to: target)
+                    isEditingTime = false
                 }
             )
-            .tint(themeAccent)
+            .frame(height: 30)
             HStack {
                 Text(Self.timeString(isEditingTime ? editingTime : model.player.currentTime))
                 Spacer()
@@ -635,6 +681,31 @@ struct NowPlayingView: View {
         .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
     }
 
+    private var showsRomanizeButton: Bool {
+        model.player.lyricsEnabled && model.player.canRomanizeCurrentLyrics
+    }
+
+    private var romanizeToggleButton: some View {
+        Button {
+            model.player.setRomanizeLyrics(!model.player.romanizeLyrics)
+        } label: {
+            Image(systemName: "textformat.abc")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(model.player.romanizeLyrics ? Color.white : Color.primary.opacity(0.85))
+                .frame(width: 42, height: 42)
+                .background(
+                    Circle().fill(
+                        model.player.romanizeLyrics
+                            ? themeAccent.opacity(0.9)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                    )
+                )
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.player.romanizeLyrics)
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.player.romanizeLyrics ? "Hide romanization" : "Show romanization")
+    }
+
     private var airPlayCircle: some View {
         AirPlayButton()
             .frame(width: 42, height: 42)
@@ -657,14 +728,19 @@ struct NowPlayingView: View {
     }
 
     private func portraitUtilityRow(width: CGFloat) -> some View {
-        HStack {
+        HStack(spacing: 10) {
             lyricsToggleButton
+            if showsRomanizeButton {
+                romanizeToggleButton
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
             Spacer(minLength: 0)
             airPlayCircle
             Spacer(minLength: 0)
             queueButton
         }
         .frame(width: width)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: showsRomanizeButton)
     }
 
     private var landscapeUtilityBar: some View {
@@ -672,9 +748,14 @@ struct NowPlayingView: View {
             airPlayCircle
             Spacer(minLength: 0)
             HStack(spacing: 12) {
+                if showsRomanizeButton {
+                    romanizeToggleButton
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
                 lyricsToggleButton
                 queueButton
             }
+            .animation(.spring(response: 0.32, dampingFraction: 0.82), value: showsRomanizeButton)
         }
         .padding(.horizontal, 32)
         .padding(.bottom, 10)
@@ -705,8 +786,11 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func lyricsBody(track: Track) -> some View {
         if let lyrics = model.player.lyrics, lyrics.isSynced {
-            KaraokeLyricsView(lyrics: lyrics)
-                .id("\(track.videoId)|\(lyrics.source ?? "")|\(lyrics.synced.count)")
+            KaraokeLyricsView(
+                lyrics: lyrics,
+                romanized: model.player.romanizeLyrics ? model.player.romanizedLines : nil
+            )
+            .id("\(track.videoId)|\(lyrics.source ?? "")|\(lyrics.synced.count)")
         } else if let lyrics = model.player.lyrics, let plain = lyrics.plain, !plain.isEmpty {
             ScrollView {
                 Text(plain)

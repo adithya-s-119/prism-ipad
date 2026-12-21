@@ -17,6 +17,10 @@ final class PlaybackController {
     private(set) var duration: TimeInterval = 0
     private(set) var lyrics: Lyrics?
     private(set) var isLoadingLyrics = false
+    /// Romanized (Latin-letter) text for each synced lyric line, when romanization is enabled.
+    private(set) var romanizedLines: [String?]?
+    private(set) var isLoadingRomanization = false
+    var romanizeLyrics = false
     private(set) var sleepTimerEndsAt: Date?
     private(set) var stopAfterCurrentTrack = false
     var errorMessage: String?
@@ -42,6 +46,9 @@ final class PlaybackController {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var failObserver: NSObjectProtocol?
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
+    @ObservationIgnored private var romanizationTask: Task<Void, Never>?
+    @ObservationIgnored private var romanizationTrackId: String?
+    @ObservationIgnored private var romanizationCache: [String: [String?]] = [:]
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private var manualLyricsTrackId: String?
     @ObservationIgnored private var lyricsLoadedTrackId: String?
@@ -207,6 +214,7 @@ final class PlaybackController {
         lyricsLoadedTrackId = nil
         lyricsTaskTrackId = nil
         lyrics = nil
+        resetRomanizationState()
         log.info("restored last session video=\(track.videoId, privacy: .public) position=\(self.currentTime, privacy: .public) tracks=\(self.queue.tracks.count, privacy: .public)")
         updateNowPlayingInfo()
         loadLyricsIfNeeded(for: track)
@@ -426,6 +434,23 @@ final class PlaybackController {
         isLoadingLyrics = false
         lyricsLoadedTrackId = currentTrack?.videoId
         lyrics = result.synced
+        resetRomanizationState()
+        if romanizeLyrics, let track = currentTrack {
+            loadRomanizationIfNeeded(for: track)
+        }
+    }
+
+    /// True when the current synced lyrics have lines in a non-Latin script that can be romanized.
+    var canRomanizeCurrentLyrics: Bool {
+        guard let lyrics, lyrics.isSynced else { return false }
+        return lyrics.synced.contains { LyricsRomanizer.needsRomanization($0.text) }
+    }
+
+    func setRomanizeLyrics(_ enabled: Bool) {
+        romanizeLyrics = enabled
+        UserDefaults.standard.set(enabled, forKey: "romanizeLyrics")
+        guard enabled, let track = currentTrack else { return }
+        loadRomanizationIfNeeded(for: track)
     }
 
     func setLyricsEnabled(_ enabled: Bool) {
@@ -462,6 +487,7 @@ final class PlaybackController {
         lyricsLoadedTrackId = nil
         lyricsTaskTrackId = nil
         lyrics = nil
+        resetRomanizationState()
         errorMessage = nil
         nowPlayingArtworkKey = nil
         nowPlayingArtwork = nil
@@ -1241,6 +1267,53 @@ final class PlaybackController {
             self.lyricsLoadedTrackId = track.videoId
             self.isLoadingLyrics = false
             self.lyrics = fetched
+            self.resetRomanizationState()
+            if self.romanizeLyrics {
+                self.loadRomanizationIfNeeded(for: track)
+            }
+        }
+    }
+
+    private func resetRomanizationState() {
+        romanizationTask?.cancel()
+        romanizationTask = nil
+        romanizationTrackId = nil
+        isLoadingRomanization = false
+        romanizedLines = nil
+    }
+
+    private func loadRomanizationIfNeeded(for track: Track) {
+        guard romanizeLyrics, let lyrics, lyrics.isSynced, !lyrics.synced.isEmpty else { return }
+        let texts = lyrics.synced.map(\.text)
+        guard texts.contains(where: { LyricsRomanizer.needsRomanization($0) }) else {
+            isLoadingRomanization = false
+            romanizedLines = nil
+            return
+        }
+        if let cached = romanizationCache[track.videoId], cached.count == texts.count {
+            romanizedLines = cached
+            isLoadingRomanization = false
+            return
+        }
+        if romanizationTrackId == track.videoId, isLoadingRomanization { return }
+        romanizationTask?.cancel()
+        romanizationTrackId = track.videoId
+        isLoadingRomanization = true
+        let client = lyricsClient
+        romanizationTask = Task { [weak self] in
+            let results = await client.romanize(
+                texts: texts,
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            )
+            guard !Task.isCancelled else { return }
+            guard let self, self.currentTrack?.videoId == track.videoId else { return }
+            guard self.lyrics?.synced.count == texts.count else { return }
+            self.romanizationCache[track.videoId] = results
+            self.romanizedLines = results
+            self.isLoadingRomanization = false
+            self.romanizationTrackId = nil
         }
     }
 }

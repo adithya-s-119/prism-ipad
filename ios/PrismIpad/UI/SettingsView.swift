@@ -5,6 +5,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
+    @AppStorage("romanizeLyrics") private var romanizeLyrics = false
+    @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
     @AppStorage("glassStyle") private var glassStyle = GlassStyle.off.rawValue
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
@@ -71,6 +73,9 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .onChange(of: lyricsEnabled) { _, enabled in
             model.player.setLyricsEnabled(enabled)
+        }
+        .onChange(of: romanizeLyrics) { _, enabled in
+            model.player.setRomanizeLyrics(enabled)
         }
         .onChange(of: widgetShape) { _, _ in
             model.syncWidget()
@@ -422,9 +427,20 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Progress bar")
+                    .font(.subheadline)
+                Picker("Progress bar", selection: $progressBarStyle) {
+                    ForEach(PrismProgressStyle.allCases) { style in
+                        Text(style.title).tag(style.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
             Toggle("Show recently played on Home", isOn: $showHomeHistory)
             Toggle("Autoplay radio when the queue ends", isOn: $autoplayEnabled)
-            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume uses the iPad's system volume, so it matches the hardware buttons and Control Center. Autoplay adds similar songs from YouTube Music radio when the queue runs out.")
+            Text("High picks the best audio/mp4 stream (about 128 kbps); Normal picks the smaller one. Volume uses the iPad's system volume, so it matches the hardware buttons and Control Center. Autoplay adds similar songs from YouTube Music radio when the queue runs out. Progress bar chooses the player's scrubber look: Hairline, Bold, Thumb, Wave (an animated waveform) or Ribbons (flowing strands over the played part).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -463,6 +479,10 @@ struct SettingsView: View {
     private var lyricsCard: some View {
         card("Lyrics") {
             Toggle("Synced lyrics", isOn: $lyricsEnabled)
+            Toggle("Romanize lyrics", isOn: $romanizeLyrics)
+            Text("Romanize shows English-alphabet readings under lyrics in other scripts (Hindi, Japanese, Korean, Chinese, Arabic, Cyrillic and more). The player also shows a Romanize button while a song's lyrics need it.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lyrics offset")

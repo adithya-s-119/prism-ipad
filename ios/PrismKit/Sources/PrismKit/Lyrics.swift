@@ -882,6 +882,18 @@ public final class LyricsClient: Sendable {
         await rankedSources.lyrics(for: track)
     }
 
+    /// Latin-letter romanization for each lyric line (nil for lines that are already Latin or
+    /// could not be romanized). Used by the player's Romanize Lyrics toggle.
+    public func romanize(texts: [String], title: String, artist: String, album: String? = nil) async -> [String?] {
+        await LyricsRomanizer.romanize(
+            texts: texts,
+            title: title,
+            artist: artist,
+            album: album,
+            session: session
+        )
+    }
+
     // MARK: - lrc.red (free, TTML word/syllable/line timing)
 
     private func fetchLRCred(title: String, artist: String, duration: Int?) async -> Lyrics? {

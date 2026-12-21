@@ -67,6 +67,7 @@ final class AppModel {
 
         let lyricsEnabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
         player.lyricsEnabled = lyricsEnabled
+        player.romanizeLyrics = UserDefaults.standard.bool(forKey: "romanizeLyrics")
         player.onTrackStarted = { [weak self] track in
             self?.library.recordPlay(track)
             self?.loadArtworkAndPalette(for: track)

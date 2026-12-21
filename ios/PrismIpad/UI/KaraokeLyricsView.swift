@@ -9,6 +9,9 @@ import PrismKit
 /// per frame), the active line stays centered, other lines are dimmed, and tapping a line seeks.
 struct KaraokeLyricsView: View {
     let lyrics: Lyrics
+    /// Optional Latin-letter romanization per synced line (nil entries are already Latin or
+    /// couldn't be romanized). Shown as a smaller line under the original when provided.
+    var romanized: [String?]? = nil
 
     @Environment(AppModel.self) private var model
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
@@ -17,16 +20,20 @@ struct KaraokeLyricsView: View {
     @State private var lineClock = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
 
     private var groups: [KaraokeLineGroup] {
-        Self.groupLines(lyrics.synced)
+        Self.groupLines(lyrics.synced, romanized: romanized)
     }
 
-    private static func groupLines(_ lines: [LyricLine]) -> [KaraokeLineGroup] {
+    private static func groupLines(_ lines: [LyricLine], romanized: [String?]? = nil) -> [KaraokeLineGroup] {
         var mainIndices = lines.indices.filter { !lines[$0].isBackground }
         if mainIndices.isEmpty {
             mainIndices = Array(lines.indices)
         }
-        var result = mainIndices.map {
-            KaraokeLineGroup(id: $0, mainIndex: $0, main: lines[$0], backgrounds: [])
+        var result = mainIndices.map { index in
+            let roman: String? = {
+                guard let romanized, romanized.indices.contains(index) else { return nil }
+                return romanized[index]
+            }()
+            return KaraokeLineGroup(id: index, mainIndex: index, main: lines[index], romanized: roman, backgrounds: [])
         }
         let backgroundIndices = lines.indices.filter { lines[$0].isBackground }
         for backgroundIndex in backgroundIndices {
@@ -116,6 +123,21 @@ struct KaraokeLyricsView: View {
                                     model.player.seek(to: max(0, group.main.time + lyricsOffsetMs / 1000.0))
                                 }
 
+                                if let roman = group.romanized, !roman.isEmpty {
+                                    Text(roman)
+                                        .font(.system(
+                                            size: max(fontSize * 0.60, 13),
+                                            weight: group.mainIndex == activeIndex ? .semibold : .medium
+                                        ))
+                                        .foregroundStyle(Color.primary.opacity(group.mainIndex == activeIndex ? 0.84 : 0.40))
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .onTapGesture {
+                                            model.player.seek(to: max(0, group.main.time + lyricsOffsetMs / 1000.0))
+                                        }
+                                        .transition(.opacity)
+                                }
+
                                 if !group.backgrounds.isEmpty {
                                     VStack(spacing: 2) {
                                         ForEach(group.backgrounds) { background in
@@ -137,6 +159,7 @@ struct KaraokeLyricsView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, verticalInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .animation(.easeInOut(duration: 0.25), value: romanized != nil)
                 }
                 .onAppear {
                     if let activeIndex {
@@ -195,6 +218,7 @@ private struct KaraokeLineGroup: Identifiable {
     let id: Int
     let mainIndex: Int
     let main: LyricLine
+    let romanized: String?
     var backgrounds: [KaraokeBackgroundLine]
 }
 
