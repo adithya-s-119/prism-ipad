@@ -488,9 +488,16 @@ struct CassettePlayerView: View {
             deckHeader(u: u)
                 .frame(width: 94 * u, height: 4.4 * u, alignment: .center)
                 .offset(x: 3 * u, y: 1.4 * u)
-            cassetteWell(u: u)
-                .frame(width: 56 * u, height: 39 * u)
-                .offset(x: 3 * u, y: 7.2 * u)
+            CassetteWellView(
+                track: track,
+                artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
+                isPlaying: model.player.isPlaying,
+                progress: progress,
+                reduceMotion: reduceMotion,
+                u: u
+            )
+            .frame(width: 56 * u, height: 39 * u)
+            .offset(x: 3 * u, y: 7.2 * u)
             VStack(spacing: 1.7 * u) {
                 lcdScreen(u: u)
                     .frame(height: 20 * u)
@@ -560,66 +567,6 @@ struct CassettePlayerView: View {
                 .font(.system(size: 0.82 * u, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color.black.opacity(0.55))
         }
-    }
-
-    // MARK: Cassette well
-
-    private func cassetteWell(u: CGFloat) -> some View {
-        let tapeWidth: CGFloat = 50 * u
-        let tapeHeight: CGFloat = tapeWidth * 0.64
-        return ZStack {
-            wellBackdrop(u: u)
-            CassetteTapeBody(
-                track: track,
-                artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
-                isPlaying: model.player.isPlaying,
-                progress: progress,
-                reduceMotion: reduceMotion,
-                width: tapeWidth,
-                height: tapeHeight
-            )
-            .shadow(color: .black.opacity(0.55), radius: 1.4 * u, y: 0.8 * u)
-            wellGlare(u: u)
-        }
-        .frame(width: 56 * u, height: 39 * u)
-        .clipShape(RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
-                .stroke(Color.black.opacity(0.78), lineWidth: 1.2 * u)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 0.55 * u, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 0.15 * u)
-                .padding(1.2 * u)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 1.0 * u, y: 0.4 * u)
-    }
-
-    private func wellBackdrop(u: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [Color(white: 0.075), Color(white: 0.12)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-    }
-
-    private func wellGlare(u: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
-            .fill(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.10),
-                        .init(color: Color.white.opacity(0.10), location: 0.22),
-                        .init(color: .clear, location: 0.34)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .allowsHitTesting(false)
     }
 
     // MARK: LCD screen
@@ -860,6 +807,86 @@ struct CassettePlayerView: View {
     private static func formatTime(_ time: TimeInterval) -> String {
         let total = Int(max(0, time.rounded(.down)))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+private struct CassetteWellView: View {
+    let track: Track
+    let artworkURL: URL?
+    let isPlaying: Bool
+    let progress: Double
+    let reduceMotion: Bool
+    let u: CGFloat
+
+    var body: some View {
+        let tapeWidth: CGFloat = 50 * u
+        let tapeHeight: CGFloat = tapeWidth * 0.64
+        return ZStack {
+            CassetteWellBackdrop(u: u)
+            CassetteTapeBody(
+                track: track,
+                artworkURL: artworkURL,
+                isPlaying: isPlaying,
+                progress: progress,
+                reduceMotion: reduceMotion,
+                width: tapeWidth,
+                height: tapeHeight
+            )
+            CassetteWellGlare(u: u)
+            CassetteWellBorder(u: u)
+        }
+        .frame(width: 56 * u, height: 39 * u)
+        .clipShape(RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous))
+        .shadow(color: Color.black.opacity(0.45), radius: 1.0 * u, y: 0.4 * u)
+    }
+}
+
+private struct CassetteWellBackdrop: View {
+    let u: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color(white: 0.075), Color(white: 0.12)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+    }
+}
+
+private struct CassetteWellGlare: View {
+    let u: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.clear, location: 0.10),
+                        .init(color: Color.white.opacity(0.10), location: 0.22),
+                        .init(color: Color.clear, location: 0.34)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .allowsHitTesting(false)
+    }
+}
+
+private struct CassetteWellBorder: View {
+    let u: CGFloat
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+                .stroke(Color.black.opacity(0.78), lineWidth: 1.2 * u)
+            RoundedRectangle(cornerRadius: 0.55 * u, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 0.15 * u)
+                .padding(1.2 * u)
+        }
     }
 }
 
