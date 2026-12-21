@@ -1004,7 +1004,7 @@ private struct CassetteStageView: View {
             let w = proxy.size.width
             let h = proxy.size.height
             let minDim = min(w, h)
-            let tapeWidth = min(w * 0.44, h * 0.50)
+            let tapeWidth = min(w * 0.46, h * 0.54)
             let tapeHeight = tapeWidth * 0.64
             VStack(spacing: 0) {
                 Spacer(minLength: h * 0.09)
@@ -1069,7 +1069,7 @@ private struct CassetteStageView: View {
                                 .padding(.top, minDim * 0.018)
                         }
                     }
-                    .frame(width: min(w * 0.42, 420), alignment: .leading)
+                    .frame(width: min(w * 0.40, 400), alignment: .leading)
                 }
                 .padding(.horizontal, 28)
                 Spacer(minLength: h * 0.09)
@@ -1098,7 +1098,7 @@ private struct CassetteArtView: View {
             let w = proxy.size.width
             let h = proxy.size.height
             let minDim = min(w, h)
-            let tapeWidth = min(w * 0.72, h * 0.76)
+            let tapeWidth = min(minDim * 0.80, w * 0.74)
             let tapeHeight = tapeWidth * 0.64
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: minDim * 0.045) {

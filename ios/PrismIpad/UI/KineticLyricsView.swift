@@ -203,7 +203,9 @@ private struct KineticIntroView: View {
     var body: some View {
         let minDim = min(size.width, size.height)
         let fadeStart = 0.92
-        let opacity: Double = progress <= fadeStart ? 1 : max(0, 1 - (progress - fadeStart) / (1 - fadeStart))
+        let fadeIn: Double = min(1, progress * 10)
+        let fadeOut: Double = progress <= fadeStart ? 1 : max(0, 1 - (progress - fadeStart) / (1 - fadeStart))
+        let opacity: Double = fadeIn * fadeOut
         let titleSize = min(max(minDim * 0.09, 32), 120)
         VStack(spacing: max(minDim * 0.02, 10)) {
             Text(track.title)
@@ -220,6 +222,7 @@ private struct KineticIntroView: View {
         }
         .padding(.horizontal, size.width * 0.10)
         .opacity(opacity)
+        .offset(y: CGFloat(1 - fadeIn) * minDim * 0.02)
         .frame(width: size.width, height: size.height)
     }
 }

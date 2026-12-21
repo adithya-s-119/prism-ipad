@@ -43,6 +43,13 @@ struct EditKineticStyleView: View {
             if ci >= 0, cards.indices.contains(ci) {
                 let card = cards[ci]
                 let camera = cameraState(card: card)
+                let idle = isIdle(active: active)
+                let cardElapsed = time - words[card.from].start
+                let whipProgress = min(1, max(0, cardElapsed / 0.11))
+                let whipDirection: CGFloat = card.id % 2 == 0 ? -1 : 1
+                let whipOffset: CGFloat = (reduceMotion || idle)
+                    ? 0
+                    : whipDirection * CGFloat(1 - whipProgress) * size.width * 0.055
                 if words.indices.contains(card.ghost) {
                     ghostWord(card: card, camera: camera)
                 }
@@ -61,7 +68,9 @@ struct EditKineticStyleView: View {
                             size: size,
                             echo: false,
                             outProgress: out,
-                            breakFade: breakFade
+                            breakFade: breakFade,
+                            idle: false,
+                            reduceMotion: reduceMotion
                         )
                         .id(prev.id)
                     }
@@ -76,7 +85,9 @@ struct EditKineticStyleView: View {
                         size: size,
                         echo: true,
                         outProgress: 0,
-                        breakFade: breakFade
+                        breakFade: breakFade,
+                        idle: idle,
+                        reduceMotion: reduceMotion
                     )
                     EditCardView(
                         card: card,
@@ -89,10 +100,13 @@ struct EditKineticStyleView: View {
                         size: size,
                         echo: false,
                         outProgress: 0,
-                        breakFade: breakFade
+                        breakFade: breakFade,
+                        idle: idle,
+                        reduceMotion: reduceMotion
                     )
                     .id(card.id)
                 }
+                .offset(x: whipOffset)
                 .rotation3DEffect(
                     .degrees(camera.tilt),
                     axis: (x: 0, y: 1, z: 0),
@@ -107,6 +121,13 @@ struct EditKineticStyleView: View {
         }
         .frame(width: size.width, height: size.height)
         .clipped()
+    }
+
+    private func isIdle(active: Int) -> Bool {
+        guard active >= 0, active + 1 < words.count, words.indices.contains(active) else { return false }
+        let current = words[active]
+        let next = words[active + 1]
+        return time > current.end + 1.2 && next.start - time > 1.5
     }
 
     private func outgoingCard(before card: KineticCard, index: Int) -> KineticCard? {
@@ -135,6 +156,11 @@ struct EditKineticStyleView: View {
         let span = max(0.4, words[card.to].end - words[card.from].start)
         let progress = min(1, max(0, (time - words[card.from].start) / span))
         var push = 0.05 * progress
+        let sinceCardStart = time - words[card.from].start
+        if sinceCardStart >= 0 {
+            let cutKick = exp(-sinceCardStart / 0.09)
+            push += 0.025 * cutKick * (0.4 + card.energy)
+        }
         if card.hero >= 0, words.indices.contains(card.hero), time >= words[card.hero].start {
             let kick = exp(-(time - words[card.hero].start) / 0.09)
             push += 0.03 * kick
@@ -176,6 +202,8 @@ struct EditCardView: View {
     let echo: Bool
     let outProgress: Double
     let breakFade: Double
+    let idle: Bool
+    let reduceMotion: Bool
 
     private var minDim: CGFloat { min(size.width, size.height) }
     private var isOutgoing: Bool { outProgress > 0 }
@@ -197,9 +225,9 @@ struct EditCardView: View {
     }
 
     private var contentOpacity: Double {
-        if echo { return 0.20 }
+        if echo { return idle ? 0 : 0.20 }
         if isOutgoing { return max(0, 1 - outProgress) }
-        return breakFade
+        return idle ? 0.25 : breakFade
     }
 
     private var shiftOffset: CGFloat {
@@ -220,6 +248,7 @@ struct EditCardView: View {
                 y: echo ? 6 : 0
             )
             .opacity(contentOpacity)
+            .scaleEffect(idle && !echo ? 0.985 : 1)
     }
 
     @ViewBuilder
@@ -265,7 +294,8 @@ struct EditCardView: View {
             accent: accent,
             ink: ink,
             fontSize: fontSize(for: row, sideHero: sideHero),
-            echo: echo
+            echo: echo,
+            reduceMotion: reduceMotion
         )
     }
 
@@ -381,6 +411,7 @@ struct EditRowView: View {
     let ink: Color
     let fontSize: CGFloat
     let echo: Bool
+    let reduceMotion: Bool
 
     private var rowWords: [KineticWord] {
         guard words.indices.contains(row.from), words.indices.contains(row.to), row.from <= row.to else { return [] }
@@ -417,10 +448,12 @@ struct EditRowView: View {
                 .fixedSize()
                 .opacity(0)
         } else if echo {
-            Text(text)
-                .font(font)
-                .foregroundStyle(base)
-                .fixedSize()
+            OutlinedText(
+                text: text,
+                font: font,
+                color: base,
+                lineWidth: max(0.8, fontSize * 0.016)
+            )
         } else if wordState == .past {
             Text(text)
                 .font(font)
@@ -439,19 +472,36 @@ struct EditRowView: View {
             .init(color: base, location: min(max(p, 0.001), 0.999)),
             .init(color: base.opacity(0.38), location: min(max(p, 0.001) + 0.05, 1.0))
         ]
-        let scale: CGFloat = (isHero && word.duration >= 0.6) ? 1.08 : 1.0 + CGFloat(max(0, 1 - p)) * 0.05
+        let entrance = KineticTimeline.entrance(for: mood, word: word, isHero: isHero)
+        let entranceP = KineticTimeline.entranceProgress(entrance, time: time, word: word)
+        let direction: CGFloat = word.id % 2 == 0 ? 1 : -1
+        var pose = KineticTimeline.entrancePose(
+            entrance,
+            progress: entranceP,
+            fontSize: fontSize,
+            direction: direction,
+            reduceMotion: reduceMotion
+        )
+        if isHero && word.duration >= 0.6 && !reduceMotion {
+            let hold = 1 + 0.08 * CGFloat(p)
+            pose.scaleX *= hold
+            pose.scaleY *= hold
+        }
         return Text(text)
             .font(font)
             .foregroundStyle(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
             .fixedSize()
             .shadow(color: isHero && mood.texture == .glow ? accent.opacity(0.55) : Color.clear, radius: fontSize * 0.35)
-            .scaleEffect(scale)
-            .offset(y: CGFloat(1 - p) * fontSize * 0.06)
             .overlay(alignment: .bottom) {
                 if isHero {
                     heroBar(progress: p)
                 }
             }
+            .scaleEffect(x: pose.scaleX, y: pose.scaleY)
+            .rotationEffect(.degrees(pose.rotation))
+            .rotation3DEffect(.degrees(pose.rotationX), axis: (x: 1, y: 0, z: 0), anchor: .center, perspective: 0.6)
+            .offset(x: pose.offsetX, y: pose.offsetY)
+            .opacity(pose.opacity)
     }
 
     private func heroBar(progress: Double) -> some View {
@@ -591,7 +641,10 @@ struct FadeRowView: View {
     private var font: Font {
         switch row.tier {
         case .hero:
-            return .system(size: fontSize, weight: .regular, design: .serif).italic()
+            if rowWords.contains(where: { $0.isIndic }) {
+                return .system(size: fontSize, weight: .regular, design: .serif).italic()
+            }
+            return .custom("SnellRoundhand", size: fontSize)
         case .main:
             return .system(size: fontSize, weight: row.heavy ? .semibold : .medium, design: .serif).italic()
         case .small:
@@ -632,12 +685,14 @@ struct FadeRowView: View {
                 .opacity(0)
         } else if word.id == active {
             let u = min(1, max(0, (time - word.start) / 0.32))
+            let breath = 0.85 + 0.15 * sin(time * 2.6)
             Text(text)
                 .font(font)
                 .kerning(kerningValue)
                 .foregroundStyle(ink)
                 .fixedSize()
-                .shadow(color: accent.opacity(0.75), radius: minDim * 0.02)
+                .shadow(color: accent.opacity(0.78), radius: minDim * 0.02 * CGFloat(breath))
+                .scaleEffect(0.97 + 0.03 * CGFloat(u))
                 .opacity(u)
                 .blur(radius: CGFloat(1 - u) * 10)
                 .offset(y: CGFloat(1 - u) * minDim * 0.009)
@@ -712,8 +767,12 @@ struct LensKineticStyleView: View {
                 let upper = max(group.from, min(active, group.to))
                 let stackWords = Array(words[group.from...upper])
                 VStack(spacing: baseFont * 0.12) {
-                    ForEach(stackWords) { word in
-                        lensRow(word: word, base: baseFont)
+                    ForEach(stackWords.indices, id: \.self) { index in
+                        lensRow(
+                            word: stackWords[index],
+                            base: baseFont,
+                            bulge: bulge(for: index, count: stackWords.count)
+                        )
                     }
                 }
                 .scaleEffect(lensScale)
@@ -721,12 +780,28 @@ struct LensKineticStyleView: View {
                 .animation(.spring(response: 0.26, dampingFraction: 0.72), value: active)
                 .animation(.spring(response: 0.26, dampingFraction: 0.72), value: group.from)
             }
+            RadialGradient(
+                colors: [Color.clear, Color.black.opacity(0.26)],
+                center: .center,
+                startRadius: min(size.width, size.height) * 0.34,
+                endRadius: min(size.width, size.height) * 0.68
+            )
+            .allowsHitTesting(false)
         }
         .frame(width: size.width, height: size.height)
         .clipped()
     }
 
-    private func lensRow(word: KineticWord, base: CGFloat) -> some View {
+    private func bulge(for index: Int, count: Int) -> CGFloat {
+        guard count > 1 else { return 1 }
+        let center = CGFloat(count - 1) / 2
+        let distance = abs(CGFloat(index) - center)
+        let strength = reduceMotion ? 0.45 : (0.55 + 0.45 * motionAmount)
+        let factor = 1 - min(1, distance / 1.5)
+        return 1 + CGFloat(0.14 * strength) * factor
+    }
+
+    private func lensRow(word: KineticWord, base: CGFloat, bulge: CGFloat) -> some View {
         let text = kineticShown(word.text, mood: mood, indic: word.isIndic)
         let letters = KineticTimeline.letterCount(word.text)
         let tier: CGFloat = KineticTimeline.isFiller(word.text) ? 0.62 : (letters >= 6 ? 1.25 : 1.0)
@@ -759,8 +834,9 @@ struct LensKineticStyleView: View {
                     .foregroundStyle(accent)
             }
         }
-        .scaleEffect(pop)
+        .scaleEffect(pop * bulge)
         .opacity(isActive ? 0.45 + 0.55 * p : 1)
+        .shadow(color: isActive ? accent.opacity(0.45) : Color.clear, radius: fontSize * 0.3)
         .transition(.asymmetric(insertion: .scale(scale: 1.25).combined(with: .opacity), removal: .opacity))
     }
 }
@@ -819,14 +895,26 @@ struct DustKineticStyleView: View {
             let upper = max(g.from, min(active, g.to))
             let stackWords = Array(words[g.from...upper])
             let base = baseFont(count: stackWords.count)
-            VStack(spacing: base * 0.14) {
-                ForEach(stackWords) { word in
-                    dustWord(word: word, base: base)
+            let activeWord = words[active]
+            let sinceOnset = time - activeWord.start
+            let bloom: Double = reduceMotion ? 0 : max(0, 1 - min(1, sinceOnset / 0.9))
+            ZStack {
+                RadialGradient(
+                    colors: [accent.opacity(0.20 * bloom), Color.clear],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: min(size.width, size.height) * 0.42
+                )
+                .allowsHitTesting(false)
+                VStack(spacing: base * 0.14) {
+                    ForEach(stackWords) { word in
+                        dustWord(word: word, base: base)
+                    }
                 }
+                .opacity(breakFade)
+                .animation(.easeOut(duration: 0.35), value: g.from)
+                .animation(.easeOut(duration: 0.2), value: active)
             }
-            .opacity(breakFade)
-            .animation(.easeOut(duration: 0.35), value: g.from)
-            .animation(.easeOut(duration: 0.2), value: active)
         }
     }
 
@@ -839,9 +927,13 @@ struct DustKineticStyleView: View {
         let isActive = word.id == active
         let u = reduceMotion ? 1.0 : min(1, max(0, (time - word.start) / 0.30))
         let p = isActive ? KineticTimeline.wordProgress(word, time: time) : 1.0
+        let handover: Double = {
+            guard !isActive, word.id == active - 1 else { return 0 }
+            return min(1, max(0, (time - word.end) / 0.15))
+        }()
         return Text(text)
             .font(mood.font(size: fontSize, heavy: true))
-            .foregroundStyle(dustForeground(isActive: isActive, progress: p))
+            .foregroundStyle(dustForeground(isActive: isActive, progress: p, handover: handover))
             .shadow(color: isActive ? accent.opacity(0.5) : Color.clear, radius: fontSize * 0.30)
             .opacity(isActive ? (0.35 + 0.65 * u) : 0.88)
             .blur(radius: CGFloat(1 - u) * 9)
@@ -850,14 +942,19 @@ struct DustKineticStyleView: View {
             .transition(.opacity)
     }
 
-    private func dustForeground(isActive: Bool, progress: Double) -> AnyShapeStyle {
-        if !isActive { return AnyShapeStyle(ink.opacity(0.88)) }
-        let stops: [Gradient.Stop] = [
-            .init(color: accent, location: 0),
-            .init(color: accent, location: min(max(progress, 0.001), 0.999)),
-            .init(color: accent.opacity(0.55), location: min(max(progress, 0.001) + 0.05, 1.0))
-        ]
-        return AnyShapeStyle(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+    private func dustForeground(isActive: Bool, progress: Double, handover: Double) -> AnyShapeStyle {
+        if isActive {
+            let stops: [Gradient.Stop] = [
+                .init(color: accent, location: 0),
+                .init(color: accent, location: min(max(progress, 0.001), 0.999)),
+                .init(color: accent.opacity(0.55), location: min(max(progress, 0.001) + 0.05, 1.0))
+            ]
+            return AnyShapeStyle(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+        }
+        if handover > 0 && handover < 1 {
+            return AnyShapeStyle(accent.kineticMix(with: ink.opacity(0.88), by: handover))
+        }
+        return AnyShapeStyle(ink.opacity(0.88))
     }
 
     private func lineBaseFont(count: Int) -> CGFloat {
@@ -923,6 +1020,9 @@ struct TypewriterKineticStyleView: View {
         VStack(alignment: .leading, spacing: minDim * 0.024) {
             if active >= 0, words.indices.contains(active) {
                 let line = words[active].lineIndex
+                let lineWords = words.filter { $0.lineIndex == line }
+                let lineStart = lineWords.first?.start ?? 0
+                let lineIn: Double = reduceMotion ? 1 : min(1, max(0, (time - lineStart) / 0.34))
                 if let prevWords = previousLineWords(before: line), !prevWords.isEmpty {
                     Text(prevWords.map { kineticShown($0.text, mood: mood, indic: $0.isIndic) }.joined(separator: " "))
                         .font(mood.font(size: prevFont, heavy: true))
@@ -935,9 +1035,8 @@ struct TypewriterKineticStyleView: View {
                     .lineSpacing(lineFont * 0.12)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .id(line)
-                    .transition(.opacity.combined(with: .offset(y: 10)))
-                    .animation(.easeOut(duration: 0.34), value: line)
+                    .opacity(lineIn)
+                    .offset(y: CGFloat(1 - lineIn) * 12)
             } else {
                 Text("▌")
                     .font(mood.font(size: lineFont, heavy: true))
@@ -1190,7 +1289,7 @@ struct CascadeRowView: View {
             .offset(y: offsetY)
             .opacity(visible ? 0.4 + 0.6 * u : 0)
             .padding(.horizontal, fontSize * 0.06)
-        } else {
+        } else if word.isIndic || text.count <= 1 || KineticTimeline.isShapedScript(word.text) {
             Text(text)
                 .font(mood.font(size: fontSize, heavy: row.heavy || row.tier == .main))
                 .kerning(row.tier == .small ? fontSize * 0.06 : 0)
@@ -1201,6 +1300,44 @@ struct CascadeRowView: View {
                 .rotationEffect(.degrees(rotation))
                 .offset(y: offsetY)
                 .opacity(visible ? 0.4 + 0.6 * u : 0)
+        } else {
+            let letters = Array(text)
+            HStack(spacing: 0) {
+                ForEach(letters.indices, id: \.self) { index in
+                    letterView(
+                        String(letters[index]),
+                        index: index,
+                        word: word,
+                        fontSize: fontSize,
+                        visible: visible
+                    )
+                }
+            }
+            .fixedSize()
         }
+    }
+
+    private func letterView(
+        _ letter: String,
+        index: Int,
+        word: KineticWord,
+        fontSize: CGFloat,
+        visible: Bool
+    ) -> some View {
+        let delay = Double(index) * 0.028
+        let local = min(1, max(0, (time - word.start + 0.08 - delay) / 0.16))
+        let scale = 0.8 + 0.2 * CGFloat(local)
+        let rotation = -14.0 * (1 - local)
+        let offsetY = fontSize * 0.35 * CGFloat(1 - local)
+        return Text(letter)
+            .font(mood.font(size: fontSize, heavy: row.heavy || row.tier == .main))
+            .kerning(row.tier == .small ? fontSize * 0.06 : 0)
+            .foregroundStyle(row.tier == .small ? ink.opacity(0.75) : ink)
+            .shadow(color: ink.opacity(0.28), radius: fontSize * 0.35)
+            .fixedSize()
+            .scaleEffect(scale)
+            .rotationEffect(.degrees(rotation))
+            .offset(y: offsetY)
+            .opacity(visible ? 0.4 + 0.6 * local : 0)
     }
 }

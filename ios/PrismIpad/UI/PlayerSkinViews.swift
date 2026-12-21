@@ -384,60 +384,28 @@ struct CassettePlayerView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let deckWidth = min(proxy.size.width - 28, 980)
-            let innerWidth = max(deckWidth - 36, 300)
-            let sideWidth = min(max(innerWidth * 0.38, 220), 330)
-            VStack(spacing: 0) {
-                Spacer(minLength: 2)
-                VStack(spacing: 14) {
-                    deckHeader
-                    HStack(alignment: .center, spacing: 16) {
-                        cassetteWindow
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 232)
-                        VStack(spacing: 10) {
-                            lcdScreen
-                                .frame(height: 150)
-                            HStack(alignment: .center, spacing: 12) {
-                                volumeFader
-                                tapeCounter
-                            }
-                            .frame(height: 52)
-                        }
-                        .frame(width: sideWidth)
-                    }
-                    pianoKeys
-                }
-                .padding(18)
-                .frame(width: deckWidth)
-                .background(deckMetalBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                )
-                .overlay(alignment: .bottom) {
-                    Text("PRISM")
-                        .font(.system(size: 7, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(Color(white: 0.25)))
-                        .offset(y: 10)
-                }
-                .shadow(color: .black.opacity(0.55), radius: 26, y: 14)
-                Spacer(minLength: 8)
+            let w: CGFloat = proxy.size.width
+            let h: CGFloat = proxy.size.height
+            let ear: CGFloat = min(max(w * 0.022, 14), 36)
+            let availW: CGFloat = max(w - ear * 2 - 20, 300)
+            let availH: CGFloat = max(h - 24, 220)
+            let moduleWidth: CGFloat = min(availW, availH * 16.0 / 9.0)
+            let u: CGFloat = moduleWidth / 100.0
+            ZStack {
+                deckBackground(ear: ear, w: w, h: h)
+                deckModule(u: u)
+                    .frame(width: 100 * u, height: 56.25 * u, alignment: .topLeading)
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+            .frame(width: w, height: h)
         }
     }
 
-    // MARK: Deck chrome
+    // MARK: Full-bleed brushed-aluminium deck
 
-    private var deckMetalBackground: some View {
+    private func deckBackground(ear: CGFloat, w: CGFloat, h: CGFloat) -> some View {
         ZStack {
             LinearGradient(
-                colors: [Color(white: 0.86), Color(white: 0.72), Color(white: 0.80)],
+                colors: [Color(white: 0.87), Color(white: 0.78), Color(white: 0.70)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -446,43 +414,125 @@ struct CassettePlayerView: View {
                 while y < size.height {
                     context.fill(
                         Path(CGRect(x: 0, y: y, width: size.width, height: 1)),
-                        with: .color(Color.white.opacity(0.10))
+                        with: .color(Color.white.opacity(0.06))
                     )
                     context.fill(
                         Path(CGRect(x: 0, y: y + 1, width: size.width, height: 1)),
-                        with: .color(Color.black.opacity(0.05))
+                        with: .color(Color.black.opacity(0.035))
                     )
                     y += 3
                 }
             }
+            LinearGradient(
+                colors: [Color.white.opacity(0.18), Color.clear, Color.black.opacity(0.18)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            HStack(spacing: 0) {
+                rackEar(width: ear, height: h)
+                Spacer(minLength: 0)
+                rackEar(width: ear, height: h)
+            }
+        }
+        .frame(width: w, height: h)
+        .clipped()
+    }
+
+    private func rackEar(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.50), Color(white: 0.68), Color(white: 0.55)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            RoundedRectangle(cornerRadius: width * 0.18, style: .continuous)
+                .fill(Color.black.opacity(0.55))
+                .frame(width: width * 0.34, height: height * 0.56)
+            VStack {
+                screw(size: max(8, width * 0.28))
+                Spacer(minLength: 0)
+                screw(size: max(8, width * 0.28))
+            }
+            .padding(.vertical, height * 0.05)
+        }
+        .frame(width: width, height: height)
+        .overlay(Rectangle().stroke(Color.black.opacity(0.28), lineWidth: 1))
+    }
+
+    private func screw(size: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [Color(white: 0.78), Color(white: 0.42)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            Rectangle()
+                .fill(Color.black.opacity(0.55))
+                .frame(width: size * 0.62, height: max(1, size * 0.11))
+                .rotationEffect(.degrees(28))
+            Rectangle()
+                .fill(Color.black.opacity(0.55))
+                .frame(width: size * 0.62, height: max(1, size * 0.11))
+                .rotationEffect(.degrees(118))
+        }
+        .frame(width: size, height: size)
+    }
+
+    // MARK: Module (100 x 56.25 units, 1u = 1% of module width)
+
+    private func deckModule(u: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            deckHeader(u: u)
+                .frame(width: 94 * u, height: 4.4 * u, alignment: .center)
+                .offset(x: 3 * u, y: 1.4 * u)
+            cassetteWell(u: u)
+                .frame(width: 52 * u, height: 38 * u)
+                .offset(x: 3 * u, y: 8 * u)
+            VStack(spacing: 1.8 * u) {
+                lcdScreen(u: u)
+                    .frame(height: 20 * u)
+                HStack(alignment: .center, spacing: 1.2 * u) {
+                    volumeFader(u: u)
+                    tapeCounter(u: u)
+                }
+                .frame(height: 8 * u)
+            }
+            .frame(width: 39 * u, alignment: .topLeading)
+            .offset(x: 58 * u, y: 8 * u)
+            pianoKeys(u: u)
+                .frame(width: 94 * u, height: 8.6 * u)
+                .offset(x: 3 * u, y: 47 * u)
         }
     }
 
-    private var deckHeader: some View {
-        HStack(spacing: 10) {
+    private func deckHeader(u: CGFloat) -> some View {
+        HStack(spacing: 1.4 * u) {
             Text("Prism")
-                .font(.system(size: 21, weight: .heavy, design: .rounded))
+                .font(.system(size: 2.25 * u, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color(white: 0.12))
             Text("STEREO CASSETTE DECK")
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .tracking(1.4)
+                .font(.system(size: 0.95 * u, weight: .semibold, design: .monospaced))
+                .tracking(0.14 * u)
                 .foregroundStyle(Color.black.opacity(0.55))
-            Spacer(minLength: 8)
-            HStack(spacing: 10) {
-                cassetteLamp("NORMAL", on: true)
-                cassetteLamp("CRO₂", on: false)
-                cassetteLamp("METAL", on: false)
-                cassetteLamp("POWER", on: true)
+            Spacer(minLength: 0.8 * u)
+            HStack(spacing: 1.2 * u) {
+                cassetteLamp("NORMAL", on: true, u: u)
+                cassetteLamp("CrO?", on: false, u: u)
+                cassetteLamp("METAL", on: false, u: u)
+                cassetteLamp("POWER", on: true, u: u)
             }
             Button {
                 model.player.setLyricsEnabled(!model.player.lyricsEnabled)
             } label: {
                 Image(systemName: model.player.lyricsEnabled ? "quote.bubble.fill" : "quote.bubble")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 1.15 * u, weight: .semibold))
                     .foregroundStyle(Color.black.opacity(0.75))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 2.7 * u, height: 2.7 * u)
                     .background(Circle().fill(Color.white.opacity(0.55)))
-                    .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.7))
+                    .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.07 * u))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
@@ -490,113 +540,131 @@ struct CassettePlayerView: View {
                 onShowQueue()
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 1.15 * u, weight: .semibold))
                     .foregroundStyle(Color.black.opacity(0.75))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 2.7 * u, height: 2.7 * u)
                     .background(Circle().fill(Color.white.opacity(0.55)))
-                    .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.7))
+                    .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.07 * u))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Up Next")
         }
     }
 
-    private func cassetteLamp(_ label: String, on: Bool) -> some View {
-        HStack(spacing: 4) {
+    private func cassetteLamp(_ label: String, on: Bool, u: CGFloat) -> some View {
+        HStack(spacing: 0.4 * u) {
             Circle()
                 .fill(on ? Color(red: 1.0, green: 0.45, blue: 0.10) : Color.black.opacity(0.18))
-                .frame(width: 6, height: 6)
+                .frame(width: 0.65 * u, height: 0.65 * u)
             Text(label)
-                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                .font(.system(size: 0.82 * u, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color.black.opacity(0.55))
         }
     }
 
-    // MARK: Cassette window
+    // MARK: Cassette well
 
-    private var cassetteWindow: some View {
-        GeometryReader { proxy in
-            let w = proxy.size.width
-            let h = proxy.size.height
-            let tapeWidth = min(w * 0.80, h * 1.56)
-            let tapeHeight = tapeWidth / 1.56
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(white: 0.10), Color(white: 0.05)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+    private func cassetteWell(u: CGFloat) -> some View {
+        let tapeWidth: CGFloat = 46 * u
+        let tapeHeight: CGFloat = tapeWidth * 0.64
+        return ZStack {
+            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(white: 0.075), Color(white: 0.12)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                CassetteTapeBody(
-                    track: track,
-                    artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
-                    isPlaying: model.player.isPlaying,
-                    progress: progress,
-                    reduceMotion: reduceMotion,
-                    width: tapeWidth,
-                    height: tapeHeight
                 )
-                let screws = [
-                    CGPoint(x: 0.06, y: 0.08),
-                    CGPoint(x: 0.94, y: 0.08),
-                    CGPoint(x: 0.06, y: 0.92),
-                    CGPoint(x: 0.94, y: 0.92)
-                ]
-                ForEach(Array(screws.enumerated()), id: \.offset) { _, point in
-                    Circle()
-                        .fill(Color.white.opacity(0.25))
-                        .frame(width: 5, height: 5)
-                        .position(x: w * point.x, y: h * point.y)
-                }
-            }
+            CassetteTapeBody(
+                track: track,
+                artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
+                isPlaying: model.player.isPlaying,
+                progress: progress,
+                reduceMotion: reduceMotion,
+                width: tapeWidth,
+                height: tapeHeight
+            )
+            .shadow(color: .black.opacity(0.55), radius: 1.4 * u, y: 0.8 * u)
+            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.10),
+                            .init(color: Color.white.opacity(0.10), location: 0.22),
+                            .init(color: .clear, location: 0.34)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .allowsHitTesting(false)
         }
+        .frame(width: 52 * u, height: 38 * u)
+        .clipShape(RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+                .stroke(Color.black.opacity(0.78), lineWidth: 1.2 * u)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 0.55 * u, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 0.15 * u)
+                .padding(1.2 * u)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 1.0 * u, y: 0.4 * u)
     }
 
     // MARK: LCD screen
 
-    private var lcdScreen: some View {
+    private func lcdScreen(u: CGFloat) -> some View {
         let lyric = activeLyricLine()
         return ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(red: 0.07, green: 0.055, blue: 0.03))
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.6), lineWidth: 2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.player.isPlaying ? "▸ PLAYING" : "❚❚ PAUSED")
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .tracking(1.2)
+            RoundedRectangle(cornerRadius: 1.2 * u, style: .continuous)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.11, green: 0.075, blue: 0.035),
+                            Color(red: 0.035, green: 0.028, blue: 0.018)
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 24 * u
+                    )
+                )
+            VStack(alignment: .leading, spacing: 0.45 * u) {
+                Text(model.player.isPlaying ? "? PLAYING" : "?? PAUSED")
+                    .font(.system(size: 0.9 * u, weight: .semibold, design: .monospaced))
+                    .tracking(0.12 * u)
                     .foregroundStyle(amber.opacity(0.65))
                 Text(track.title)
-                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                    .font(.system(size: 2.05 * u, weight: .bold, design: .monospaced))
                     .foregroundStyle(amber)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.65)
                 Text(track.artist)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.system(size: 1.2 * u, weight: .medium, design: .monospaced))
                     .foregroundStyle(amber.opacity(0.8))
                     .lineLimit(1)
                 if let lyric, model.player.lyricsEnabled {
                     Text(lyric)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 1.35 * u, weight: .semibold, design: .monospaced))
                         .foregroundStyle(amber)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.75)
+                        .shadow(color: amber.opacity(0.5), radius: 0.5 * u)
                 }
                 Spacer(minLength: 0)
                 GeometryReader { proxy in
-                    let width = max(proxy.size.width, 1)
-                    let count = max(Int(width / 8), 20)
-                    let active = Int((progress * Double(count - 1)).rounded())
-                    HStack(spacing: 2) {
+                    let width: CGFloat = max(proxy.size.width, 1)
+                    let count: Int = max(Int(width / (0.72 * u)), 20)
+                    let active: Int = Int((progress * Double(count - 1)).rounded())
+                    HStack(spacing: 0.2 * u) {
                         ForEach(0..<count, id: \.self) { index in
                             Rectangle()
                                 .fill(index <= active ? amber.opacity(index == active ? 1.0 : 0.85) : amber.opacity(0.18))
-                                .frame(height: 4)
                         }
                     }
-                    .frame(width: width, height: 6, alignment: .leading)
+                    .frame(width: width, height: 0.45 * u, alignment: .leading)
                     .contentShape(Rectangle())
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -617,27 +685,46 @@ struct CassettePlayerView: View {
                             }
                     )
                 }
-                .frame(height: 6)
+                .frame(height: 0.7 * u)
                 HStack {
                     Text(Self.formatTime(shownTime))
-                    Spacer()
+                    Spacer(minLength: 0)
                     Text(Self.formatTime(duration))
                 }
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .font(.system(size: 1.05 * u, weight: .semibold, design: .monospaced))
                 .foregroundStyle(amber.opacity(0.85))
             }
-            .padding(12)
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .padding(1.4 * u)
+            Canvas { context, size in
+                var y: CGFloat = 0
+                while y < size.height {
+                    context.fill(
+                        Path(CGRect(x: 0, y: y, width: size.width, height: 0.12 * u)),
+                        with: .color(Color.black.opacity(0.22))
+                    )
+                    y += 0.32 * u
+                }
+            }
+            .allowsHitTesting(false)
+            RoundedRectangle(cornerRadius: 1.2 * u, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.03), Color.clear],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        colors: [Color.white.opacity(0.06), Color.clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
                 )
                 .allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 1.2 * u, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 1.2 * u, style: .continuous)
+                .stroke(Color.black.opacity(0.85), lineWidth: 0.9 * u)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 0.7 * u, style: .continuous)
+                .stroke(Color.white.opacity(0.12), lineWidth: 0.12 * u)
+                .padding(0.8 * u)
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -657,75 +744,90 @@ struct CassettePlayerView: View {
 
     // MARK: Controls
 
-    private var volumeFader: some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func volumeFader(u: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0.35 * u) {
             Text("VOLUME")
-                .font(.system(size: 7, weight: .semibold, design: .monospaced))
-                .tracking(1)
+                .font(.system(size: 0.85 * u, weight: .semibold, design: .monospaced))
+                .tracking(0.1 * u)
                 .foregroundStyle(Color.black.opacity(0.5))
             SystemVolumeSlider()
-                .frame(height: 26)
+                .frame(height: 2.4 * u)
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var tapeCounter: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            Text("TAPE COUNTER · MIN SEC")
-                .font(.system(size: 7, weight: .semibold, design: .monospaced))
-                .tracking(0.8)
+    private func tapeCounter(u: CGFloat) -> some View {
+        VStack(alignment: .trailing, spacing: 0.35 * u) {
+            Text("TAPE COUNTER ? MIN SEC")
+                .font(.system(size: 0.82 * u, weight: .semibold, design: .monospaced))
+                .tracking(0.08 * u)
                 .foregroundStyle(Color.black.opacity(0.5))
             Text(Self.formatTime(model.player.currentTime))
-                .font(.system(size: 18, weight: .bold, design: .monospaced))
+                .font(.system(size: 1.9 * u, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color(white: 0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.black.opacity(0.5), lineWidth: 1))
+                .padding(.horizontal, 0.9 * u)
+                .padding(.vertical, 0.45 * u)
+                .background(
+                    RoundedRectangle(cornerRadius: 0.5 * u, style: .continuous)
+                        .fill(Color(white: 0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 0.5 * u, style: .continuous)
+                        .stroke(Color.black.opacity(0.5), lineWidth: 0.1 * u)
+                )
         }
         .fixedSize()
     }
 
-    private var pianoKeys: some View {
-        HStack(spacing: 8) {
-            pianoKey(label: "REW", systemName: "backward.end.fill", active: false) {
+    private func pianoKeys(u: CGFloat) -> some View {
+        HStack(spacing: 0.9 * u) {
+            pianoKey(label: "REW", systemName: "backward.end.fill", active: false, u: u) {
                 Task { await model.player.previous() }
             }
-            pianoKey(label: "PLAY", systemName: "play.fill", active: model.player.isPlaying) {
+            pianoKey(label: "PLAY", systemName: "play.fill", active: model.player.isPlaying, u: u) {
                 if !model.player.isPlaying { model.player.togglePlayPause() }
             }
-            pianoKey(label: "PAUSE", systemName: "pause.fill", active: !model.player.isPlaying) {
+            pianoKey(label: "PAUSE", systemName: "pause.fill", active: !model.player.isPlaying, u: u) {
                 if model.player.isPlaying { model.player.togglePlayPause() }
             }
-            pianoKey(label: "FF", systemName: "forward.end.fill", active: false) {
+            pianoKey(label: "FF", systemName: "forward.end.fill", active: false, u: u) {
                 Task { await model.player.next() }
             }
-            pianoKey(label: "EJECT", systemName: "eject.fill", active: false) {
+            pianoKey(label: "EJECT", systemName: "eject.fill", active: false, u: u) {
                 onDismiss()
             }
         }
+        .padding(0.7 * u)
+        .background(
+            RoundedRectangle(cornerRadius: 1.0 * u, style: .continuous)
+                .fill(Color(white: 0.17))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 1.0 * u, style: .continuous)
+                .stroke(Color.black.opacity(0.55), lineWidth: 0.12 * u)
+        )
     }
 
     private func pianoKey(
         label: String,
         systemName: String,
         active: Bool,
+        u: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: 0.3 * u) {
                 Image(systemName: systemName)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 1.75 * u, weight: .bold))
                     .foregroundStyle(active ? Color(red: 1.0, green: 0.45, blue: 0.10) : Color.black.opacity(0.72))
                 Text(label)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .tracking(1)
+                    .font(.system(size: 0.82 * u, weight: .bold, design: .monospaced))
+                    .tracking(0.1 * u)
                     .foregroundStyle(Color.black.opacity(0.55))
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 0.65 * u, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: active
@@ -736,9 +838,12 @@ struct CassettePlayerView: View {
                         )
                     )
             )
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.black.opacity(0.25), lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 2, y: active ? 1 : 3)
-            .offset(y: active ? 1 : 0)
+            .overlay(
+                RoundedRectangle(cornerRadius: 0.65 * u, style: .continuous)
+                    .stroke(Color.black.opacity(0.25), lineWidth: 0.1 * u)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 0.2 * u, y: active ? 0.1 * u : 0.35 * u)
+            .offset(y: active ? 0.1 * u : 0)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

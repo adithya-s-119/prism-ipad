@@ -264,11 +264,40 @@ enum KineticMood: String, CaseIterable, Identifiable, Equatable {
         } else {
             font = .system(size: size, weight: chosen)
         }
+        if isCondensed {
+            font = font.width(.condensed)
+        }
         if isItalic {
             font = font.italic()
         }
         return font
     }
+}
+
+/// How a word arrives on an Edit card (Dot-Play's kineticMotion entrance pool).
+enum KineticEntrance {
+    case cut
+    case slam
+    case punch
+    case rise
+    case snap
+    case soft
+    case drop
+    case zoom
+    case skew
+    case flip
+    case stretch
+}
+
+/// The transform an entrance applies to a word at progress 0..1 (1 = landed).
+struct KineticEntrancePose {
+    var opacity: Double = 1
+    var offsetX: CGFloat = 0
+    var offsetY: CGFloat = 0
+    var scaleX: CGFloat = 1
+    var scaleY: CGFloat = 1
+    var rotation: Double = 0
+    var rotationX: Double = 0
 }
 
 enum KineticLayout: String, Equatable {
@@ -856,6 +885,129 @@ enum KineticTimeline {
             )
         }
         return nil
+    }
+
+    static func isShapedScript(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (v >= 0x0590 && v <= 0x08FF)
+                || (v >= 0x0900 && v <= 0x0DFF)
+                || (v >= 0x0E00 && v <= 0x0EFF)
+                || (v >= 0x1000 && v <= 0x109F)
+        }
+    }
+
+    static func entrance(for mood: KineticMood, word: KineticWord, isHero: Bool) -> KineticEntrance {
+        if isHero { return .snap }
+        let pool: [KineticEntrance]
+        switch mood {
+        case .hiphop: pool = [.cut, .slam, .stretch, .zoom, .drop]
+        case .romantic: pool = [.soft, .rise, .flip]
+        case .rock: pool = [.slam, .punch, .drop, .skew, .cut]
+        case .pop: pool = [.punch, .rise, .zoom, .drop, .flip]
+        case .electronic: pool = [.cut, .stretch, .skew, .zoom]
+        case .indie: pool = [.soft, .rise, .cut]
+        case .desi: pool = [.punch, .rise, .zoom, .drop, .slam]
+        case .sufi: pool = [.soft, .rise]
+        }
+        let h = hash32(word.id, word.text)
+        return pool[Int(h) % pool.count]
+    }
+
+    static func entranceDuration(_ entrance: KineticEntrance) -> TimeInterval {
+        switch entrance {
+        case .cut: return 0.06
+        case .snap: return 0.24
+        case .soft: return 0.42
+        case .stretch, .zoom: return 0.16
+        case .slam, .punch, .rise, .drop, .skew, .flip: return 0.22
+        }
+    }
+
+    static func entranceProgress(_ entrance: KineticEntrance, time: TimeInterval, word: KineticWord) -> Double {
+        let duration = entranceDuration(entrance)
+        let lead = entrance == .cut ? 0.03 : min(0.09, duration * 0.42)
+        let elapsed = time - (word.start - lead)
+        return min(1, max(0, elapsed / max(duration, 0.01)))
+    }
+
+    static func entrancePose(
+        _ entrance: KineticEntrance,
+        progress p: Double,
+        fontSize: CGFloat,
+        direction: CGFloat,
+        reduceMotion: Bool
+    ) -> KineticEntrancePose {
+        if reduceMotion || p >= 1 {
+            return KineticEntrancePose()
+        }
+        let inv: CGFloat = CGFloat(1 - p)
+        switch entrance {
+        case .cut:
+            return KineticEntrancePose(opacity: p > 0 ? 1 : 0)
+        case .slam:
+            return KineticEntrancePose(
+                opacity: 0.25 + 0.75 * p,
+                offsetX: direction * inv * fontSize * 0.55,
+                scaleX: 1 + 0.25 * inv
+            )
+        case .punch:
+            return KineticEntrancePose(
+                opacity: 0.25 + 0.75 * p,
+                scaleX: 1 + 0.45 * inv * inv,
+                scaleY: 1 + 0.45 * inv * inv
+            )
+        case .rise:
+            return KineticEntrancePose(
+                opacity: 0.15 + 0.85 * p,
+                offsetY: inv * fontSize * 0.85
+            )
+        case .snap:
+            return KineticEntrancePose(
+                opacity: 0.2 + 0.8 * p,
+                offsetY: inv * fontSize * 0.12,
+                scaleX: 1 + 0.28 * inv,
+                scaleY: 1 + 0.28 * inv,
+                rotation: -8 * Double(inv)
+            )
+        case .soft:
+            return KineticEntrancePose(
+                opacity: 0.3 + 0.7 * p,
+                offsetY: inv * fontSize * 0.18,
+                scaleX: 0.96 + 0.04 * CGFloat(p),
+                scaleY: 0.96 + 0.04 * CGFloat(p)
+            )
+        case .drop:
+            return KineticEntrancePose(
+                opacity: 0.2 + 0.8 * p,
+                offsetY: -inv * fontSize * 0.65
+            )
+        case .zoom:
+            let s = 0.25 + 0.75 * CGFloat(p)
+            return KineticEntrancePose(
+                opacity: min(1, 0.25 + 1.5 * p),
+                scaleX: s,
+                scaleY: s
+            )
+        case .skew:
+            return KineticEntrancePose(
+                opacity: 0.25 + 0.75 * p,
+                offsetX: direction * inv * fontSize * 0.45,
+                rotation: Double(direction) * -12 * Double(inv)
+            )
+        case .flip:
+            return KineticEntrancePose(
+                opacity: 0.25 + 0.75 * p,
+                offsetY: inv * fontSize * 0.15,
+                rotationX: -80 * Double(inv)
+            )
+        case .stretch:
+            return KineticEntrancePose(
+                opacity: 0.25 + 0.75 * p,
+                scaleX: 1 + 0.25 * inv,
+                scaleY: max(0.08, CGFloat(p))
+            )
+        }
     }
 
     /// Mood from title/artist keywords, then delivery speed, like Dot-Play's auto mood.
