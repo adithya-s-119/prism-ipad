@@ -42,3 +42,20 @@ struct ArtworkView: View {
         }
     }
 }
+
+/// Square artwork that fills whatever width it is given (for grid cards). Pass `circular: true`
+/// for round artist cards.
+struct FlexibleArtwork: View {
+    let url: URL?
+    var cornerRadius: CGFloat = 14
+    var circular: Bool = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            ArtworkView(url: url, size: side, cornerRadius: circular ? side / 2 : cornerRadius)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}

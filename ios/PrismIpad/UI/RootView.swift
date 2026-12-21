@@ -253,17 +253,22 @@ struct RootView: View {
         Group {
             if navigationPosition == "top" {
                 topNavigationLayout
+                    .transition(.opacity)
             } else {
                 splitNavigationLayout
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.26), value: navigationPosition)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.player.currentTrack != nil {
                 MiniPlayerBar(showNowPlaying: $showNowPlaying)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: model.player.currentTrack?.videoId != nil)
         .background(PrismBackground())
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
@@ -340,6 +345,7 @@ struct RootView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .center)
+                .animation(.spring(response: 0.32, dampingFraction: 0.82), value: selection)
             }
         }
         .frame(height: 56)

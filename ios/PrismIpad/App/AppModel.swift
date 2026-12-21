@@ -74,6 +74,16 @@ final class AppModel {
         player.onStateChanged = { [weak self] in
             self?.syncWidget()
         }
+        player.autoplayProvider = { [weak self] seed, recentSeeds, inQueue, songRadio, continuation in
+            guard let self else { return (tracks: [], continuation: nil) }
+            return await self.fetchAutoplayBatch(
+                seed: seed,
+                recentSeeds: recentSeeds,
+                inQueue: inQueue,
+                songRadio: songRadio,
+                continuation: continuation
+            )
+        }
         if #available(iOS 17.0, *) {
             PrismPlaybackIntent.handler = { [weak self] command in
                 self?.handleWidgetCommand(command)

@@ -288,15 +288,21 @@ public actor InnerTubeClient {
         return InnerTubeParser.parseSearchSuggestions(data)
     }
 
-    /// YouTube Music's radio/mix queue seeded from `videoId` (full playlist panel).
-    public func radio(videoId: String) async throws -> RadioQueue {
-        let body: [String: Any] = [
-            "videoId": videoId,
-            "playlistId": "RDAMVM\(videoId)",
-            "isAudioOnly": true,
-            "enablePersistentPlaylistPanel": true,
-            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
-        ]
+    /// YouTube Music's radio/mix queue seeded from `videoId` (full playlist panel). Pass the
+    /// previous page's `continuation` to fetch the next page of the same station.
+    public func radio(videoId: String, continuation: String? = nil) async throws -> RadioQueue {
+        var body: [String: Any]
+        if let continuation, !continuation.isEmpty {
+            body = ["continuation": continuation]
+        } else {
+            body = [
+                "videoId": videoId,
+                "playlistId": "RDAMVM\(videoId)",
+                "isAudioOnly": true,
+                "enablePersistentPlaylistPanel": true,
+                "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+            ]
+        }
         let data = try await post(endpoint: "next", body: body, client: Self.webClient, sendAuth: false)
         return InnerTubeParser.parseRadio(data)
     }

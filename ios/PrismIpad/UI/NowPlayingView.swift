@@ -39,7 +39,8 @@ struct NowPlayingView: View {
                         }
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
-                    .animation(.easeInOut(duration: 0.25), value: model.player.lyricsEnabled)
+                    .animation(.spring(response: 0.44, dampingFraction: 0.88), value: model.player.lyricsEnabled)
+                    .animation(.easeInOut(duration: 0.28), value: model.player.currentTrack?.videoId)
                 } else {
                     VStack(spacing: 16) {
                         Text("Nothing playing")
@@ -160,6 +161,7 @@ struct NowPlayingView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 10)
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .center)))
         } else {
             // Portrait without lyrics: the cover and player controls fill the whole screen.
             let artSize = min(contentWidth, max(size.height * 0.52, 200))
@@ -197,6 +199,7 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .center)))
         }
     }
 
@@ -215,6 +218,7 @@ struct NowPlayingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 landscapeUtilityBar
             }
+            .transition(.opacity)
         } else {
             let width = min(max(size.width * 0.42, 320), 560)
             let artSize = min(width, max(size.height * 0.50, 200))
@@ -225,6 +229,7 @@ struct NowPlayingView: View {
                 landscapeUtilityBar
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
         }
     }
 
@@ -275,15 +280,18 @@ struct NowPlayingView: View {
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
                 Text(track.artist)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
                 if let album = track.album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty {
                     Text(album)
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
+                        .contentTransition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,10 +320,12 @@ struct NowPlayingView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .contentTransition(.opacity)
                 Text(subtitle(for: track))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -576,6 +586,9 @@ struct NowPlayingView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Repeat")
         }
+        .animation(.spring(response: 0.3, dampingFraction: 0.78), value: model.player.isPlaying)
+        .animation(.easeInOut(duration: 0.2), value: model.player.queue.isShuffled)
+        .animation(.easeInOut(duration: 0.2), value: model.player.queue.repeatMode)
     }
 
     private var repeatIcon: String {
@@ -616,6 +629,8 @@ struct NowPlayingView: View {
                     )
                 )
         }
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.player.lyricsEnabled)
+        .animation(.easeInOut(duration: 0.2), value: model.player.isPlaying)
         .buttonStyle(.plain)
         .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
     }

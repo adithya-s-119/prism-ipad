@@ -12,6 +12,11 @@ struct ShelfView: View {
         }
     }
 
+    /// Quick picks start a song radio from the tapped song, as in Prism and YouTube Music.
+    private var playsAsRadio: Bool {
+        section.title.lowercased().contains("quick pick")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(section.title)
@@ -33,7 +38,13 @@ struct ShelfView: View {
         switch item {
         case .track(let track):
             Button {
-                Task { await model.play(track, in: tracks) }
+                Task {
+                    if playsAsRadio {
+                        await model.player.playRadio(for: track)
+                    } else {
+                        await model.play(track, in: tracks)
+                    }
+                }
             } label: {
                 cardLabel(title: track.title, subtitle: track.artist, url: track.thumbnailURL)
             }

@@ -1,10 +1,26 @@
 import SwiftUI
 import PrismKit
 
+private enum LibraryLayout: String, CaseIterable, Identifiable {
+    case list
+    case grid
+
+    var id: String { rawValue }
+}
+
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("libraryLayout") private var libraryLayout = LibraryLayout.list.rawValue
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
+
+    private var isGrid: Bool {
+        libraryLayout == LibraryLayout.grid.rawValue
+    }
+
+    private var gridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 16, alignment: .top)]
+    }
 
     var body: some View {
         NavigationStack {
@@ -19,13 +35,23 @@ struct LibraryView: View {
                     localQuickRows
                 }
                 .padding(.vertical, 14)
+                .animation(.spring(response: 0.36, dampingFraction: 0.86), value: libraryLayout)
             }
             .navigationTitle("Library")
             .navigationDestination(for: CollectionRoute.self) { route in
                 CollectionView(browseId: route.browseId, fallbackTitle: route.title, params: route.params)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Picker("Library view", selection: $libraryLayout) {
+                        Image(systemName: "list.bullet")
+                            .tag(LibraryLayout.list.rawValue)
+                        Image(systemName: "square.grid.2x2")
+                            .tag(LibraryLayout.grid.rawValue)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 92)
+                    .accessibilityLabel("List or grid view")
                     if model.isSignedIn {
                         Button {
                             Task { await model.syncLibrary() }
@@ -139,55 +165,93 @@ struct LibraryView: View {
 
             if !model.remotePlaylists.isEmpty {
                 sectionHeader("YouTube Music Playlists", count: model.remotePlaylists.count)
-                ForEach(model.remotePlaylists) { playlist in
-                    NavigationLink(
-                        value: CollectionRoute(browseId: playlist.id, title: playlist.title, params: playlist.params)
-                    ) {
-                        remotePlaylistRow(playlist)
+                if isGrid {
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
+                        ForEach(model.remotePlaylists) { playlist in
+                            NavigationLink(
+                                value: CollectionRoute(browseId: playlist.id, title: playlist.title, params: playlist.params)
+                            ) {
+                                libraryGridCard(
+                                    title: playlist.title,
+                                    subtitle: playlist.author ?? "Playlist",
+                                    url: playlist.thumbnailURL
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                } else {
+                    ForEach(model.remotePlaylists) { playlist in
+                        NavigationLink(
+                            value: CollectionRoute(browseId: playlist.id, title: playlist.title, params: playlist.params)
+                        ) {
+                            remotePlaylistRow(playlist)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 
             if !model.remoteAlbums.isEmpty {
                 sectionHeader("Saved Albums", count: model.remoteAlbums.count)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
+                if isGrid {
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
                         ForEach(model.remoteAlbums) { album in
                             NavigationLink(value: CollectionRoute(browseId: album.browseId, title: album.title)) {
-                                libraryCard(
+                                libraryGridCard(
                                     title: album.title,
                                     subtitle: album.artist ?? "Album",
-                                    url: album.thumbnailURL,
-                                    size: 128,
-                                    cornerRadius: 14
+                                    url: album.thumbnailURL
                                 )
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 20)
+                } else {
+                    ForEach(model.remoteAlbums) { album in
+                        NavigationLink(value: CollectionRoute(browseId: album.browseId, title: album.title)) {
+                            libraryRow(
+                                title: album.title,
+                                subtitle: album.artist ?? "Album",
+                                url: album.thumbnailURL
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
 
             if !model.remoteArtists.isEmpty {
                 sectionHeader("Artists", count: model.remoteArtists.count)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
+                if isGrid {
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
                         ForEach(model.remoteArtists) { artist in
                             NavigationLink(value: CollectionRoute(browseId: artist.browseId, title: artist.name)) {
-                                libraryCard(
+                                libraryGridCard(
                                     title: artist.name,
                                     subtitle: "Artist",
                                     url: artist.thumbnailURL,
-                                    size: 104,
-                                    cornerRadius: 52
+                                    circular: true
                                 )
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 20)
+                } else {
+                    ForEach(model.remoteArtists) { artist in
+                        NavigationLink(value: CollectionRoute(browseId: artist.browseId, title: artist.name)) {
+                            libraryRow(
+                                title: artist.name,
+                                subtitle: "Artist",
+                                url: artist.thumbnailURL,
+                                circular: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -232,15 +296,43 @@ struct LibraryView: View {
         .contentShape(Rectangle())
     }
 
-    private func libraryCard(
+    private func libraryRow(
         title: String,
         subtitle: String,
         url: URL?,
-        size: CGFloat,
-        cornerRadius: CGFloat
+        circular: Bool = false
+    ) -> some View {
+        HStack(spacing: 12) {
+            FlexibleArtwork(url: url, cornerRadius: circular ? 0 : 10, circular: circular)
+                .frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private func libraryGridCard(
+        title: String,
+        subtitle: String,
+        url: URL?,
+        circular: Bool = false
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(url: url, size: size, cornerRadius: cornerRadius)
+            FlexibleArtwork(url: url, cornerRadius: circular ? 0 : 14, circular: circular)
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.primary)
@@ -251,7 +343,7 @@ struct LibraryView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(width: size, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -296,6 +388,25 @@ struct LibraryView: View {
 
         if localPlaylists.isEmpty {
             emptyHint("Create a playlist to collect songs on this iPad. Signed in, new playlists are also created in your YouTube Music account.")
+        } else if isGrid {
+            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
+                ForEach(localPlaylists) { playlist in
+                    NavigationLink {
+                        PlaylistDetailView(playlistID: playlist.id)
+                    } label: {
+                        localPlaylistGridCard(playlist)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            model.deleteLocalPlaylist(playlist.id)
+                        } label: {
+                            Label("Delete Playlist", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
         } else {
             ForEach(localPlaylists) { playlist in
                 NavigationLink {
@@ -313,6 +424,39 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+
+    private func localPlaylistGridCard(_ playlist: LocalPlaylist) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.49, green: 0.36, blue: 1.0),
+                                Color(red: 0.91, green: 0.44, blue: 0.65)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .aspectRatio(1, contentMode: .fit)
+            Text(playlist.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Text("\(playlist.tracks.count) \(playlist.tracks.count == 1 ? "song" : "songs") · \(playlist.remoteId != nil ? "Synced" : "On this iPad")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func playlistRow(_ playlist: LocalPlaylist) -> some View {

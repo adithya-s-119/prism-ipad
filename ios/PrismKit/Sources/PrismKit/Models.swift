@@ -201,10 +201,13 @@ public struct AccountInfo: Equatable, Sendable {
 public struct RadioQueue: Sendable {
     public let title: String?
     public let tracks: [Track]
+    /// Token for the next page of the same radio station (`nextRadioContinuationData`).
+    public let continuation: String?
 
-    public init(title: String? = nil, tracks: [Track] = []) {
+    public init(title: String? = nil, tracks: [Track] = [], continuation: String? = nil) {
         self.title = title
         self.tracks = tracks
+        self.continuation = continuation
     }
 }
 

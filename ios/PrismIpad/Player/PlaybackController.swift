@@ -55,9 +55,24 @@ final class PlaybackController {
     @ObservationIgnored private var nowPlayingArtworkToken = 0
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchedStream: (videoId: String, quality: AudioQuality, stream: ResolvedStream)?
-    @ObservationIgnored private var radioPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var radioPrefetchTask: Task<[Track], Never>?
     @ObservationIgnored private var prefetchedRadio: (videoId: String, tracks: [Track])?
     @ObservationIgnored private var suppressRadioPrefetchVideoId: String?
+    /// The song whose radio this queue is (Quick picks / Start Radio / Radio button), if any.
+    /// A song radio keeps going whether or not the Autoplay setting is on.
+    @ObservationIgnored private var radioSeedTrack: Track?
+    @ObservationIgnored private var autoplayRadioContinuation: String?
+    @ObservationIgnored private var autoplayContinuationSeed: String?
+    @ObservationIgnored private var queueGeneration = 0
+    /// Set by AppModel: builds Prism's autoplay batch (YouTube's radio mixed with own music)
+    /// for a seed and the queue's last few tracks.
+    @ObservationIgnored var autoplayProvider: (@MainActor (
+        _ seed: Track,
+        _ recentSeeds: [Track],
+        _ inQueue: Set<String>,
+        _ songRadio: Bool,
+        _ continuation: String?
+    ) async -> (tracks: [Track], continuation: String?))?
 
     /// Live playback clock for karaoke lyrics (reads AVPlayer directly for smooth 30 fps fills).
     var livePosition: TimeInterval {
@@ -94,6 +109,7 @@ final class PlaybackController {
     func play(tracks: [Track], startAt index: Int) async {
         guard !tracks.isEmpty else { return }
         let safeIndex = tracks.indices.contains(index) ? index : 0
+        resetAutoplayState()
         queue = Queue(tracks: tracks, startAt: safeIndex)
         await startCurrentTrack()
     }
@@ -105,40 +121,32 @@ final class PlaybackController {
         if let first = tracks.first, let index = shuffled.firstIndex(of: first), index != 0 {
             shuffled.swapAt(0, index)
         }
+        resetAutoplayState()
         queue = Queue(tracks: shuffled, startAt: 0)
         await startCurrentTrack()
     }
 
-    /// Plays `track` immediately and swaps in YouTube Music's radio/mix queue once it arrives,
-    /// so Start Radio never waits on the queue request before audio begins.
+    /// Plays `track` as a song radio: the track starts immediately and Prism's autoplay batch
+    /// (YouTube Music's radio for the track, arranged for variety) is queued after it.
     func playRadio(for track: Track) async {
         errorMessage = nil
-        let client = self.client
-        log.info("radio request video=\(track.videoId, privacy: .public)")
-        let radioTask = Task { try? await client.radio(videoId: track.videoId) }
+        resetAutoplayState()
+        radioSeedTrack = track
         suppressRadioPrefetchVideoId = track.videoId
+        let generation = queueGeneration
+        log.info("radio request video=\(track.videoId, privacy: .public)")
         queue = Queue(tracks: [track], startAt: 0)
         await startCurrentTrack()
-        guard currentTrack?.videoId == track.videoId else {
+        guard currentTrack?.videoId == track.videoId, radioSeedTrack?.videoId == track.videoId else {
             if suppressRadioPrefetchVideoId == track.videoId { suppressRadioPrefetchVideoId = nil }
             return
         }
-        if let radio = await radioTask.value, !radio.tracks.isEmpty {
-            var tracks = radio.tracks
-            if !tracks.contains(where: { $0.videoId == track.videoId }) {
-                tracks.insert(track, at: 0)
-            }
-            let startIndex = tracks.firstIndex(where: { $0.videoId == track.videoId }) ?? 0
-            if currentTrack?.videoId == track.videoId {
-                queue = Queue(tracks: tracks, startAt: startIndex)
-                log.info("radio ready video=\(track.videoId, privacy: .public) tracks=\(tracks.count, privacy: .public)")
-                prefetchNextTrackIfNeeded()
-                prefetchRadioIfNeeded()
-            }
-        }
-        if suppressRadioPrefetchVideoId == track.videoId {
-            suppressRadioPrefetchVideoId = nil
-        }
+        let batch = await autoplayForSeed(track, songRadio: true, generation: generation)
+        if suppressRadioPrefetchVideoId == track.videoId { suppressRadioPrefetchVideoId = nil }
+        guard generation == queueGeneration, currentTrack?.videoId == track.videoId else { return }
+        let added = appendAutoplayTracks(batch, seedId: track.videoId)
+        log.info("radio ready video=\(track.videoId, privacy: .public) added=\(added, privacy: .public)")
+        prefetchNextTrackIfNeeded()
     }
 
     func togglePlayPause() {
@@ -179,6 +187,14 @@ final class PlaybackController {
 
     func next() async {
         guard let target = queue.next() else {
+            if await extendWithRadioIfNeeded(), let nextTarget = queue.next() {
+                if nextTarget == currentTrack {
+                    restartCurrent()
+                } else {
+                    await startCurrentTrack()
+                }
+                return
+            }
             player.pause()
             isPlaying = false
             updateNowPlayingInfo()
@@ -527,21 +543,87 @@ final class PlaybackController {
         }
     }
 
+    private func resetAutoplayState() {
+        queueGeneration &+= 1
+        radioSeedTrack = nil
+        autoplayRadioContinuation = nil
+        autoplayContinuationSeed = nil
+        prefetchedRadio = nil
+        radioPrefetchTask?.cancel()
+        radioPrefetchTask = nil
+        suppressRadioPrefetchVideoId = nil
+    }
+
+    /// The song seeding autoplay: a radio's original seed, otherwise the last queued track
+    /// (Prism uses the queue's source seed, or its last track when the queue is a list).
+    private func autoplaySeedTrack() -> Track? {
+        if let radioSeedTrack { return radioSeedTrack }
+        return queue.tracks.last ?? currentTrack
+    }
+
+    /// Asks the autoplay provider (or YouTube's radio directly) for the next batch and keeps
+    /// the station's continuation token so later batches read the next page.
+    private func autoplayForSeed(_ seed: Track, songRadio: Bool, generation: Int) async -> [Track] {
+        let recentSeeds = Array(queue.tracks.suffix(3))
+        let inQueue = Set(queue.tracks.map(\.videoId))
+        let prior = autoplayContinuationSeed == seed.videoId ? autoplayRadioContinuation : nil
+        let result: (tracks: [Track], continuation: String?)
+        if let provider = autoplayProvider {
+            result = await provider(seed, recentSeeds, inQueue, songRadio, prior)
+        } else {
+            let radio = (try? await client.radio(videoId: seed.videoId, continuation: prior)) ?? RadioQueue()
+            result = (
+                AutoplayMixer.batch(
+                    own: [],
+                    youtube: radio.tracks,
+                    songRadio: songRadio,
+                    inQueue: inQueue,
+                    heardLately: []
+                ),
+                radio.continuation
+            )
+        }
+        if generation == queueGeneration {
+            autoplayRadioContinuation = result.continuation
+            autoplayContinuationSeed = seed.videoId
+        }
+        return result.tracks
+    }
+
+    @discardableResult
+    private func appendAutoplayTracks(_ tracks: [Track], seedId: String?) -> Int {
+        let existing = Set(queue.tracks.map(\.videoId))
+        var added = 0
+        for track in tracks where !existing.contains(track.videoId) && track.videoId != seedId {
+            queue.append(track)
+            added += 1
+        }
+        return added
+    }
+
     private func prefetchRadioIfNeeded() {
         guard let current = currentTrack else { return }
         if suppressRadioPrefetchVideoId == current.videoId { return }
         let autoplay = UserDefaults.standard.object(forKey: "autoplayEnabled") as? Bool ?? true
-        guard autoplay else { return }
+        let isRadio = radioSeedTrack != nil
+        guard autoplay || isRadio else { return }
+        if !isRadio, queue.repeatMode != .off { return }
         guard let index = queue.currentIndex, index == queue.tracks.count - 1 else { return }
-        if let existing = prefetchedRadio, existing.videoId == current.videoId { return }
-        let client = self.client
+        guard let seed = autoplaySeedTrack() else { return }
+        if let existing = prefetchedRadio, existing.videoId == seed.videoId { return }
         radioPrefetchTask?.cancel()
+        let generation = queueGeneration
         radioPrefetchTask = Task { [weak self] in
-            guard let radio = try? await client.radio(videoId: current.videoId) else { return }
-            guard !Task.isCancelled else { return }
-            guard let self, self.currentTrack?.videoId == current.videoId else { return }
-            self.prefetchedRadio = (current.videoId, radio.tracks)
-            self.log.info("prefetched radio video=\(current.videoId, privacy: .public) tracks=\(radio.tracks.count, privacy: .public)")
+            guard let self else { return [Track]() }
+            let tracks = await self.autoplayForSeed(seed, songRadio: isRadio, generation: generation)
+            if !Task.isCancelled,
+               generation == self.queueGeneration,
+               self.currentTrack?.videoId == current.videoId,
+               !tracks.isEmpty {
+                self.prefetchedRadio = (seed.videoId, tracks)
+                self.log.info("prefetched autoplay seed=\(seed.videoId, privacy: .public) tracks=\(tracks.count, privacy: .public)")
+            }
+            return tracks
         }
     }
 
@@ -690,23 +772,28 @@ final class PlaybackController {
         await startCurrentTrack()
     }
 
-    /// End-of-queue autoplay: appends more songs from YouTube Music's radio for the last track.
+    /// End-of-queue autoplay using Prism's algorithm: YouTube Music's radio for the seed mixed
+    /// with Prism's own radio picks (60% YouTube / 40% own; a song radio plays YouTube only),
+    /// filtered for recent plays and arranged so artists never repeat back to back.
     private func extendWithRadioIfNeeded() async -> Bool {
         let autoplay = UserDefaults.standard.object(forKey: "autoplayEnabled") as? Bool ?? true
-        guard autoplay, let current = currentTrack else { return false }
-        var radioTracks: [Track]
-        if let prefetched = prefetchedRadio, prefetched.videoId == current.videoId {
+        let isRadio = radioSeedTrack != nil
+        guard autoplay || isRadio, let current = currentTrack, let seed = autoplaySeedTrack() else { return false }
+        if !isRadio, queue.repeatMode != .off { return false }
+        let generation = queueGeneration
+        var tracks: [Track]
+        if let prefetched = prefetchedRadio, prefetched.videoId == seed.videoId {
             prefetchedRadio = nil
-            radioTracks = prefetched.tracks
-            log.info("autoplay using prefetched radio video=\(current.videoId, privacy: .public)")
+            tracks = prefetched.tracks
+            log.info("autoplay using prefetched seed=\(seed.videoId, privacy: .public)")
         } else {
-            log.info("autoplay radio video=\(current.videoId, privacy: .public)")
-            guard let radio = try? await client.radio(videoId: current.videoId) else { return false }
-            radioTracks = radio.tracks
+            log.info("autoplay seed=\(seed.videoId, privacy: .public) radio=\(isRadio, privacy: .public)")
+            tracks = await autoplayForSeed(seed, songRadio: isRadio, generation: generation)
         }
+        guard generation == queueGeneration else { return false }
         let existing = Set(queue.tracks.map(\.videoId))
         var added = 0
-        for track in radioTracks where !existing.contains(track.videoId) && track.videoId != current.videoId {
+        for track in tracks where !existing.contains(track.videoId) && track.videoId != current.videoId {
             queue.append(track)
             added += 1
         }

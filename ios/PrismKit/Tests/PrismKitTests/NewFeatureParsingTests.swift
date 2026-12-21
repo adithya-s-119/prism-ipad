@@ -82,6 +82,25 @@ final class NewFeatureParsingTests: XCTestCase {
     func testParseRadioEmptyOnUnrelatedJSON() {
         let radio = InnerTubeParser.parseRadio(Data("{}".utf8))
         XCTAssertTrue(radio.tracks.isEmpty)
+        XCTAssertNil(radio.continuation)
+    }
+
+    func testParseRadioContinuation() {
+        let json = """
+        {
+          "playlistPanelContinuation": {
+            "contents": [
+              {"playlistPanelVideoRenderer": {"videoId": "n1", "title": {"runs": [{"text": "Next Song"}]}}}
+            ],
+            "continuations": [
+              {"nextRadioContinuationData": {"continuation": "TOKEN123"}}
+            ]
+          }
+        }
+        """
+        let radio = InnerTubeParser.parseRadio(Data(json.utf8))
+        XCTAssertEqual(radio.tracks.map(\.videoId), ["n1"])
+        XCTAssertEqual(radio.continuation, "TOKEN123")
     }
 
     // MARK: - Search suggestions

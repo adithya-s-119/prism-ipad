@@ -163,66 +163,110 @@ struct VinylTonearmView: View {
     let isPlaying: Bool
 
     var body: some View {
-        let armLength = recordSize * 0.56
+        let r = max(recordSize, 1)
+        let armLength = r * 0.60
+        let headWidth = r * 0.16
+        let headHeight = r * 0.11
+        let pivotDiameter = r * 0.16
+        let stylusHeight = r * 0.05
+        let frameWidth = r * 0.30
+        let frameHeight = armLength + r * 0.12
+        let corner = r * 0.022
+
         ZStack(alignment: .top) {
+            // Counterweight behind the pivot
+            RoundedRectangle(cornerRadius: r * 0.03, style: .continuous)
+                .fill(Color(white: 0.18))
+                .frame(width: r * 0.12, height: r * 0.07)
+                .overlay(
+                    RoundedRectangle(cornerRadius: r * 0.03, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 0.7)
+                )
+                .offset(y: -r * 0.08)
+
+            // Arm tube from the pivot down to the cartridge
             Capsule()
                 .fill(
                     LinearGradient(
-                        colors: [Color(white: 0.88), Color(white: 0.52), Color(white: 0.32)],
+                        colors: [Color(white: 0.90), Color(white: 0.56), Color(white: 0.34)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
                 )
-                .frame(width: max(recordSize * 0.036, 2.4), height: armLength)
-                .offset(y: armLength * 0.5)
-            RoundedRectangle(cornerRadius: max(recordSize * 0.016, 2), style: .continuous)
-                .fill(Color(white: 0.13))
-                .frame(width: recordSize * 0.115, height: recordSize * 0.17)
-                .overlay(
-                    RoundedRectangle(cornerRadius: max(recordSize * 0.016, 2), style: .continuous)
-                        .stroke(Color.white.opacity(0.26), lineWidth: 0.7)
-                )
-                .offset(y: armLength * 0.92)
-            Capsule()
-                .fill(Color(white: 0.78))
-                .frame(width: max(recordSize * 0.010, 1.2), height: recordSize * 0.04)
-                .offset(y: armLength + recordSize * 0.085)
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(white: 0.50), Color(white: 0.20)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                .frame(width: max(r * 0.045, 2.6), height: armLength)
+                .shadow(color: .black.opacity(0.35), radius: r * 0.012, x: r * 0.012, y: 0)
+
+            // Headshell / cartridge and stylus at the end of the arm
+            VStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(white: 0.28), Color(white: 0.10)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
-                .frame(width: recordSize * 0.15, height: recordSize * 0.15)
-                .overlay(Circle().stroke(Color.white.opacity(0.26), lineWidth: 0.8))
-                .overlay(
-                    Circle()
-                        .fill(Color(white: 0.09))
-                        .frame(width: recordSize * 0.055, height: recordSize * 0.055)
-                )
-                .offset(y: -recordSize * 0.04)
+                    .frame(width: headWidth, height: headHeight)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: max(r * 0.008, 1), style: .continuous)
+                            .fill(Color.white.opacity(0.16))
+                            .frame(width: max(headWidth * 0.62, 3), height: max(headHeight * 0.20, 1.5))
+                            .offset(y: -headHeight * 0.14)
+                    )
+                Capsule()
+                    .fill(Color(white: 0.82))
+                    .frame(width: max(r * 0.022, 1.6), height: stylusHeight)
+            }
+            .offset(y: armLength - r * 0.045)
+
+            // Pivot bearing, centered on the frame's top edge (the rotation anchor)
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(white: 0.62), Color(white: 0.26)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.30), lineWidth: 0.8)
+                Circle()
+                    .fill(Color(white: 0.08))
+                    .frame(width: pivotDiameter * 0.42, height: pivotDiameter * 0.42)
+            }
+            .frame(width: pivotDiameter, height: pivotDiameter)
+            .offset(y: -pivotDiameter * 0.5)
+            .shadow(color: .black.opacity(0.45), radius: r * 0.02, x: 0, y: r * 0.012)
         }
-        .frame(width: recordSize * 0.24, height: armLength + recordSize * 0.16, alignment: .top)
-        .rotationEffect(.degrees(isPlaying ? -9 : 7), anchor: .top)
-        .shadow(color: .black.opacity(0.5), radius: 3, x: 0, y: 2)
+        .frame(width: frameWidth, height: frameHeight, alignment: .top)
+        // Swings onto the record while playing and rests outside it when paused.
+        .rotationEffect(.degrees(isPlaying ? 14 : -5), anchor: .top)
+        .animation(.spring(response: 0.55, dampingFraction: 0.78), value: isPlaying)
     }
 }
 
-/// Record with the tonearm resting over its trailing edge.
+/// Record with the tonearm pivoting at its upper trailing edge.
 struct VinylTurntableView: View {
     let snapshot: PrismNowPlayingSnapshot?
     let recordSize: CGFloat
     let isPlaying: Bool
 
     var body: some View {
+        let r = max(recordSize, 1)
+        let pivotX = r * 1.06
+        let pivotY = r * 0.10
+        let armWidth = r * 0.30
         ZStack(alignment: .topLeading) {
-            VinylRecordView(snapshot: snapshot, size: recordSize, isSpinning: isPlaying)
-            VinylTonearmView(recordSize: recordSize, isPlaying: isPlaying)
-                .offset(x: recordSize * 0.90, y: -recordSize * 0.05)
+            VinylRecordView(snapshot: snapshot, size: r, isSpinning: isPlaying)
+            VinylTonearmView(recordSize: r, isPlaying: isPlaying)
+                .offset(x: pivotX - armWidth / 2, y: pivotY)
         }
-        .frame(width: recordSize * 1.14, height: recordSize, alignment: .topLeading)
+        .frame(width: r * 1.28, height: r, alignment: .topLeading)
     }
 }
 
@@ -381,8 +425,8 @@ struct PrismVinylWidgetView: View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
-            let cover = min(w * 0.46, h * 0.46)
-            let record = min(w * 0.42, h * 0.42)
+            let cover = min(w * 0.44, h * 0.44)
+            let record = min(w * 0.38, h * 0.38)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     coverTile(size: cover, cornerRadius: 14)

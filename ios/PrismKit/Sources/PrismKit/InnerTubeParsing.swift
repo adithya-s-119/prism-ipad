@@ -1101,7 +1101,9 @@ public enum InnerTubeParser {
         }
         let header = findFirstValue(named: "musicQueueHeaderRenderer", in: root)
         let title = nonEmpty(text(of: (header ?? [:])["subtitle"]))
-        return RadioQueue(title: title, tracks: tracks)
+        let nextToken = findFirstValue(named: "nextRadioContinuationData", in: root)?["continuation"] as? String
+        let continuation = nonEmpty(nextToken) ?? nonEmpty(continuationToken(in: root))
+        return RadioQueue(title: title, tracks: tracks, continuation: continuation)
     }
 
     // MARK: - Player
