@@ -7,7 +7,7 @@ final class RomanizerTests: XCTestCase {
         XCTAssertFalse(LyricsRomanizer.needsRomanization("Café déjà vu"))
         XCTAssertTrue(LyricsRomanizer.needsRomanization("君の名前を呼ぶよ"))
         XCTAssertTrue(LyricsRomanizer.needsRomanization("夜に駆ける"))
-        XCTAssertTrue(LyricsRomanizer.needsRomanization("Tum hi ho, mere sapnon ki rani"))
+        XCTAssertTrue(LyricsRomanizer.needsRomanization("मेरे सपनों की रानी"))
         XCTAssertTrue(LyricsRomanizer.needsRomanization("사랑해"))
         XCTAssertTrue(LyricsRomanizer.needsRomanization("Привет"))
         XCTAssertTrue(LyricsRomanizer.needsRomanization("مرحبا"))
