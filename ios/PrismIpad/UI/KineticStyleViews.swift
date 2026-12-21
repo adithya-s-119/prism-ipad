@@ -889,13 +889,14 @@ struct DustKineticStyleView: View {
         let fit = size.width * 0.82 / max(KineticTimeline.glyphUnits(text) * 0.62, 1)
         let fontSize = max(12, min(base, fit))
         let isActive = unit.id == active
+        let isFuture = unit.start > time + 0.03
         let u = reduceMotion ? 1.0 : min(1, max(0, (time - unit.start) / 0.30))
         return Text(text)
             .font(mood.font(size: fontSize, heavy: true))
             .foregroundStyle(isActive ? AnyShapeStyle(accent) : AnyShapeStyle(ink.opacity(0.88)))
             .shadow(color: isActive ? accent.opacity(0.7) : Color.clear, radius: fontSize * 0.35)
             .multilineTextAlignment(.center)
-            .opacity(0.3 + 0.7 * u)
+            .opacity(isFuture ? 0 : 0.3 + 0.7 * u)
             .blur(radius: CGFloat(1 - u) * 8)
             .offset(y: CGFloat(1 - u) * 10)
             .fixedSize(horizontal: false, vertical: true)
