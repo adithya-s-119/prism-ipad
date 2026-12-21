@@ -8,6 +8,7 @@ struct PrismWidgetBundle: WidgetBundle {
     var body: some Widget {
         PrismNowPlayingWidget()
         PrismVinylWidget()
+        PrismCassetteWidget()
     }
 }
 
