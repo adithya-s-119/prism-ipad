@@ -568,14 +568,7 @@ struct CassettePlayerView: View {
         let tapeWidth: CGFloat = 50 * u
         let tapeHeight: CGFloat = tapeWidth * 0.64
         return ZStack {
-            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(white: 0.075), Color(white: 0.12)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+            wellBackdrop(u: u)
             CassetteTapeBody(
                 track: track,
                 artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
@@ -586,19 +579,7 @@ struct CassettePlayerView: View {
                 height: tapeHeight
             )
             .shadow(color: .black.opacity(0.55), radius: 1.4 * u, y: 0.8 * u)
-            RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.10),
-                            .init(color: Color.white.opacity(0.10), location: 0.22),
-                            .init(color: .clear, location: 0.34)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .allowsHitTesting(false)
+            wellGlare(u: u)
         }
         .frame(width: 56 * u, height: 39 * u)
         .clipShape(RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous))
@@ -612,6 +593,33 @@ struct CassettePlayerView: View {
                 .padding(1.2 * u)
         )
         .shadow(color: .black.opacity(0.45), radius: 1.0 * u, y: 0.4 * u)
+    }
+
+    private func wellBackdrop(u: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color(white: 0.075), Color(white: 0.12)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+    }
+
+    private func wellGlare(u: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.10),
+                        .init(color: Color.white.opacity(0.10), location: 0.22),
+                        .init(color: .clear, location: 0.34)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .allowsHitTesting(false)
     }
 
     // MARK: LCD screen
