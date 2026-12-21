@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @AppStorage("romanizeLyrics") private var romanizeLyrics = false
     @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
+    @AppStorage("playerSkin") private var playerSkin = PlayerSkin.apple.rawValue
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
     @AppStorage("glassStyle") private var glassStyle = GlassStyle.off.rawValue
     @AppStorage("themeMode") private var themeMode = ThemeMode.dark.rawValue
@@ -426,6 +427,17 @@ struct SettingsView: View {
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Player style")
+                    .font(.subheadline)
+                Picker("Player style", selection: $playerSkin) {
+                    ForEach(PlayerSkin.allCases) { skin in
+                        Text(skin.title).tag(skin.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Progress bar")

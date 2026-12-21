@@ -18,32 +18,30 @@ struct NowPlayingView: View {
     @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("glassStyle") private var glassStyle = GlassStyle.off.rawValue
+    @AppStorage("playerSkin") private var playerSkin = PlayerSkin.apple.rawValue
     @State private var isEditingTime = false
     @State private var editingTime: TimeInterval = 0
     @State private var showLyricsSearch = false
     @State private var showQueue = false
 
+    private var skin: PlayerSkin {
+        PlayerSkin(rawValue: playerSkin) ?? .apple
+    }
+
     var body: some View {
         ZStack {
-            PrismBackground()
-                .ignoresSafeArea()
-            scrim
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            skinBackground
             GeometryReader { proxy in
                 if let track = model.player.currentTrack {
                     let isPortrait = proxy.size.width < proxy.size.height
                     VStack(spacing: 0) {
                         topBar
-                        if isPortrait {
-                            portraitLayout(track: track, size: proxy.size)
-                        } else {
-                            landscapeLayout(track: track, size: proxy.size)
-                        }
+                        skinContent(track: track, size: proxy.size, isPortrait: isPortrait)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .animation(.spring(response: 0.44, dampingFraction: 0.88), value: model.player.lyricsEnabled)
                     .animation(.easeInOut(duration: 0.28), value: model.player.currentTrack?.videoId)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.86), value: playerSkin)
                 } else {
                     VStack(spacing: 16) {
                         Text("Nothing playing")
@@ -83,6 +81,54 @@ struct NowPlayingView: View {
 
     // MARK: - Backdrop scrim
 
+    @ViewBuilder
+    private var skinBackground: some View {
+        switch skin {
+        case .nothing:
+            Color.black.ignoresSafeArea()
+        case .cassette:
+            ZStack {
+                Color(red: 0.055, green: 0.055, blue: 0.062)
+                PrismBackground()
+                    .opacity(0.30)
+                scrim
+                    .allowsHitTesting(false)
+            }
+            .ignoresSafeArea()
+        case .flow, .apple, .vinyl:
+            ZStack {
+                PrismBackground()
+                scrim
+                    .allowsHitTesting(false)
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private func skinContent(track: Track, size: CGSize, isPortrait: Bool) -> some View {
+        switch skin {
+        case .apple:
+            if isPortrait {
+                portraitLayout(track: track, size: size)
+            } else {
+                landscapeLayout(track: track, size: size)
+            }
+        case .flow:
+            flowSkin(track: track, size: size, isPortrait: isPortrait)
+        case .nothing:
+            nothingSkin(track: track, size: size, isPortrait: isPortrait)
+        case .vinyl:
+            vinylSkin(track: track, size: size, isPortrait: isPortrait)
+        case .cassette:
+            CassettePlayerView(
+                track: track,
+                onDismiss: { dismiss() },
+                onShowQueue: { showQueue = true }
+            )
+        }
+    }
+
     private var scrim: some View {
         LinearGradient(
             colors: colorScheme == .dark
@@ -97,16 +143,14 @@ struct NowPlayingView: View {
 
     private var topBar: some View {
         ZStack {
-            Capsule()
-                .fill(Color.primary.opacity(0.35))
-                .frame(width: 38, height: 5)
+            skinPicker
             HStack {
                 Button {
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.primary.opacity(0.9))
+                        .foregroundStyle(skin == .nothing ? Color.white.opacity(0.9) : Color.primary.opacity(0.9))
                         .frame(width: 40, height: 40)
                         .background { backButtonBackground }
                         .contentShape(Circle())
@@ -128,6 +172,30 @@ struct NowPlayingView: View {
                     }
                 }
         )
+    }
+
+    private var skinPicker: some View {
+        HStack(spacing: 2) {
+            ForEach(PlayerSkin.allCases) { option in
+                let selected = skin == option
+                Button {
+                    playerSkin = option.rawValue
+                } label: {
+                    Text(option.title)
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.black : Color.white.opacity(0.72))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(selected ? Color.white : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(option.title) player style")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.black.opacity(0.55)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
     }
 
     @ViewBuilder
@@ -152,6 +220,420 @@ struct NowPlayingView: View {
     }
 
     // MARK: - Layouts
+
+    private func previewSeek(_ fraction: Double) {
+        let total = model.player.duration
+        guard total > 0 else { return }
+        isEditingTime = true
+        editingTime = fraction * total
+    }
+
+    private func commitSeek(_ fraction: Double) {
+        let total = model.player.duration
+        guard total > 0 else {
+            isEditingTime = false
+            return
+        }
+        let target = fraction * total
+        editingTime = target
+        model.player.seek(to: target)
+        isEditingTime = false
+    }
+
+    // MARK: - Flow skin
+
+    private func flowSkin(track: Track, size: CGSize, isPortrait: Bool) -> some View {
+        let lyricsBeside = model.player.lyricsEnabled
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                flowStage(track: track, compact: lyricsBeside)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if lyricsBeside {
+                    lyricsArea(track: track)
+                        .frame(width: min(size.width * (isPortrait ? 0.44 : 0.36), 460))
+                        .padding(.trailing, 16)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            flowBar(track: track, width: min(size.width - 40, 840))
+                .padding(.bottom, 10)
+        }
+    }
+
+    private func flowStage(track: Track, compact: Bool) -> some View {
+        let tracks = model.player.queue.tracks
+        let index = model.player.queue.currentIndex ?? 0
+        return GeometryReader { proxy in
+            let side = min(
+                proxy.size.width * (compact ? 0.46 : 0.40),
+                proxy.size.height * 0.58,
+                340
+            )
+            ZStack {
+                ForEach(-2...2, id: \.self) { offset in
+                    let target = index + offset
+                    if tracks.indices.contains(target) {
+                        let cardTrack = tracks[target]
+                        let a = abs(offset)
+                        let sign = offset == 0 ? 0.0 : (offset > 0 ? 1.0 : -1.0)
+                        let x: CGFloat = offset == 0
+                            ? 0
+                            : CGFloat(sign * (0.66 + Double(a - 1) * 0.5)) * side
+                        let rotate = offset == 0 ? 0.0 : -sign * (30.0 + Double(min(a - 1, 2)) * 4.0)
+                        let scale = CGFloat(1.0 - Double(min(a, 3)) * 0.075)
+                        flowCard(cardTrack: cardTrack, side: side, isFront: offset == 0)
+                            .rotation3DEffect(
+                                .degrees(rotate),
+                                axis: (x: 0, y: 1, z: 0),
+                                anchor: .center,
+                                perspective: 0.7
+                            )
+                            .scaleEffect(scale)
+                            .offset(x: x, y: 0)
+                            .zIndex(Double(20 - a))
+                            .opacity(a > 2 ? 0 : 1)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(Color.black.opacity(Double(min(a, 2)) * 0.10))
+                            )
+                            .onTapGesture {
+                                if offset == 0 {
+                                    model.player.togglePlayPause()
+                                } else {
+                                    Task { await model.player.jump(to: target) }
+                                }
+                            }
+                    }
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .animation(.spring(response: 0.5, dampingFraction: 0.82), value: track.videoId)
+        }
+    }
+
+    private func flowCard(cardTrack: Track, side: CGFloat, isFront: Bool) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            ArtworkView(url: cardTrack.thumbnailURL, size: side, cornerRadius: 16)
+            if isFront {
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.68)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cardTrack.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(cardTrack.artist)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                }
+                .padding(10)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(
+            color: .black.opacity(isFront ? 0.55 : 0.35),
+            radius: isFront ? 22 : 12,
+            y: isFront ? 12 : 6
+        )
+    }
+
+    private func flowBar(track: Track, width: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
+                Button {
+                    Task { await model.player.previous() }
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 32, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Previous")
+
+                Button {
+                    model.player.togglePlayPause()
+                } label: {
+                    Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.player.isPlaying ? "Pause" : "Play")
+
+                Button {
+                    Task { await model.player.next() }
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 32, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Next")
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.16))
+                    .frame(width: 1, height: 24)
+
+                ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 30, cornerRadius: 6)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(track.artist)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text("\(Self.timeString(isEditingTime ? editingTime : model.player.currentTime)) / \(Self.timeString(model.player.duration))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                menuButton(track: track)
+                lyricsToggleButton
+                queueButton
+            }
+            PrismProgressBar(
+                value: displayedProgress,
+                style: .hairline,
+                isPlaying: model.player.isPlaying && !isEditingTime,
+                accent: themeAccent,
+                seed: track.videoId,
+                reduceMotion: reduceMotion,
+                height: 14,
+                onScrub: previewSeek,
+                onCommit: commitSeek
+            )
+            .padding(.horizontal, 6)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(width: width)
+        .glassSurface(cornerRadius: 30)
+    }
+
+    // MARK: - Nothing skin
+
+    private func nothingSkin(track: Track, size: CGSize, isPortrait: Bool) -> some View {
+        let lyricsBeside = model.player.lyricsEnabled
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 28) {
+                if lyricsBeside {
+                    nothingArtColumn(track: track, size: size)
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 0)
+                    nothingArtColumn(track: track, size: size)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            nothingDock(track: track, width: min(size.width - 56, 720))
+                .padding(.bottom, 12)
+        }
+    }
+
+    private func nothingArtColumn(track: Track, size: CGSize) -> some View {
+        let artSize = min(max(size.width * 0.30, 190), 360)
+        return VStack(spacing: 16) {
+            ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: artSize, cornerRadius: 4)
+                .overlay(Rectangle().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                .shadow(color: .black.opacity(0.6), radius: 24, y: 12)
+            VStack(spacing: 6) {
+                Text(track.title.uppercased())
+                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                    .tracking(3)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(red: 1.0, green: 0.18, blue: 0.18))
+                        .frame(width: 5, height: 5)
+                    Text(track.artist.uppercased())
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .tracking(2)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+            }
+            if let error = model.player.errorMessage {
+                errorBanner(error)
+            }
+        }
+        .frame(width: max(artSize, 260))
+    }
+
+    private func nothingDock(track: Track, width: CGFloat) -> some View {
+        let red = Color(red: 1.0, green: 0.18, blue: 0.18)
+        return VStack(spacing: 8) {
+            NothingProgressBar(
+                value: displayedProgress,
+                onScrub: previewSeek,
+                onCommit: commitSeek
+            )
+            HStack {
+                Text(Self.timeString(isEditingTime ? editingTime : model.player.currentTime))
+                Spacer()
+                Text(Self.timeString(model.player.duration))
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.5))
+            HStack(spacing: 8) {
+                Button {
+                    model.player.toggleShuffle()
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(model.player.queue.isShuffled ? red : Color.white.opacity(0.65))
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shuffle")
+                Button {
+                    model.player.cycleRepeat()
+                } label: {
+                    Image(systemName: repeatIcon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(model.player.queue.repeatMode == .off ? Color.white.opacity(0.65) : red)
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Repeat")
+                Spacer(minLength: 4)
+                Button {
+                    Task { await model.player.previous() }
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Previous")
+                Button {
+                    model.player.togglePlayPause()
+                } label: {
+                    Image(systemName: model.player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.black)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 46, height: 46)
+                        .background(Circle().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.player.isPlaying ? "Pause" : "Play")
+                Button {
+                    Task { await model.player.next() }
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Next")
+                Spacer(minLength: 4)
+                if showsRomanizeButton {
+                    romanizeToggleButton
+                }
+                lyricsToggleButton
+                queueButton
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(width: width)
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(Color(white: 0.07))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                )
+        )
+    }
+
+    // MARK: - Vinyl skin
+
+    private func vinylSkin(track: Track, size: CGSize, isPortrait: Bool) -> some View {
+        let lyricsBeside = model.player.lyricsEnabled
+        let columnWidth = min(max(size.width * (lyricsBeside ? 0.38 : 0.5), 280), 460)
+        let recordSize = min(columnWidth, max(size.height * 0.46, 180))
+        let artWidth = max(columnWidth, recordSize * 1.28)
+        return VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 24) {
+                if !lyricsBeside { Spacer(minLength: 0) }
+                VStack(spacing: 14) {
+                    VinylPlayerRecordView(
+                        track: track,
+                        recordSize: recordSize,
+                        isPlaying: model.player.isPlaying,
+                        progress: displayedProgress,
+                        reduceMotion: reduceMotion
+                    )
+                    .frame(width: artWidth, height: recordSize)
+                    VStack(spacing: 3) {
+                        Text(track.title)
+                            .font(.system(size: 28, weight: .semibold, design: .serif))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                        Text(track.artist.lowercased())
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(width: artWidth)
+                if lyricsBeside {
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            vinylDock(track: track, width: min(size.width - 56, 760))
+                .padding(.bottom, 10)
+        }
+    }
+
+    private func vinylDock(track: Track, width: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            progressSection
+                .frame(width: width - 32)
+            transportRow
+                .frame(width: width - 32)
+            HStack(spacing: 10) {
+                volumeRow
+                    .frame(maxWidth: 240)
+                Spacer(minLength: 8)
+                if showsRomanizeButton {
+                    romanizeToggleButton
+                }
+                lyricsToggleButton
+                airPlayCircle
+                queueButton
+            }
+            .frame(width: width - 32)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(width: width)
+        .glassSurface(cornerRadius: 28)
+    }
 
     @ViewBuilder
     private func portraitLayout(track: Track, size: CGSize) -> some View {

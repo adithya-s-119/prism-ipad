@@ -32,6 +32,7 @@ struct PrismProgressBar: View {
     let accent: Color
     let seed: String
     let reduceMotion: Bool
+    var height: CGFloat = 30
     let onScrub: (Double) -> Void
     let onCommit: (Double) -> Void
 
@@ -88,7 +89,7 @@ struct PrismProgressBar: View {
                     }
             )
         }
-        .frame(height: 30)
+        .frame(height: height)
         .animation(.spring(response: 0.28, dampingFraction: 0.76), value: isDragging)
         .accessibilityElement()
         .accessibilityLabel("Playback position")
