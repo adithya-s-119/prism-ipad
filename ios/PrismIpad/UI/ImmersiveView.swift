@@ -115,12 +115,13 @@ struct ImmersiveView: View {
     }
 
     private func accentForMood(_ mood: KineticMood) -> Color {
-        if skin == .cassette {
-            return Color(red: 1.0, green: 178.0 / 255.0, blue: 72.0 / 255.0)
-        }
         guard let palette = model.artworkPalette else { return mood.accent }
-        let vivid = palette.colors.first { $0.hsb.s >= 0.15 }
-        guard let best = vivid else { return mood.accent }
+        // palette.colors is sorted by hue for gradients, so use the palette's most prominent
+        // swatch (primary, then secondary) for the accent instead of the lowest-hue colour
+        // (which often picked orange/yellow out of covers that also had reds).
+        var candidates: [RGBColor] = [palette.primary, palette.secondary]
+        candidates.append(contentsOf: palette.colors)
+        guard let best = candidates.first(where: { $0.hsb.s >= 0.15 }) else { return mood.accent }
         let hsb = best.hsb
         let saturation = min(max(hsb.s * 1.15, 0.35), 0.85)
         let brightness = max(hsb.b, 0.80)
