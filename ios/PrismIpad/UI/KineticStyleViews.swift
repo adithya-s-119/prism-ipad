@@ -773,6 +773,7 @@ struct LensKineticStyleView: View {
                             base: baseFont,
                             bulge: bulge(for: index, count: stackWords.count)
                         )
+                        .id(stackWords[index].id)
                     }
                 }
                 .scaleEffect(lensScale)

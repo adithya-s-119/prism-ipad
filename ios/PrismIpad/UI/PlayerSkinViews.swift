@@ -386,8 +386,8 @@ struct CassettePlayerView: View {
         GeometryReader { proxy in
             let w: CGFloat = proxy.size.width
             let h: CGFloat = proxy.size.height
-            let ear: CGFloat = min(max(w * 0.022, 14), 36)
-            let availW: CGFloat = max(w - ear * 2 - 20, 300)
+            let ear: CGFloat = min(max(w * 0.020, 12), 32)
+            let availW: CGFloat = max(w - ear * 2 - 12, 300)
             let availH: CGFloat = max(h - 24, 220)
             let moduleWidth: CGFloat = min(availW, availH * 16.0 / 9.0)
             let u: CGFloat = moduleWidth / 100.0
@@ -489,9 +489,9 @@ struct CassettePlayerView: View {
                 .frame(width: 94 * u, height: 4.4 * u, alignment: .center)
                 .offset(x: 3 * u, y: 1.4 * u)
             cassetteWell(u: u)
-                .frame(width: 52 * u, height: 38 * u)
-                .offset(x: 3 * u, y: 8 * u)
-            VStack(spacing: 1.8 * u) {
+                .frame(width: 56 * u, height: 39 * u)
+                .offset(x: 3 * u, y: 7.2 * u)
+            VStack(spacing: 1.7 * u) {
                 lcdScreen(u: u)
                     .frame(height: 20 * u)
                 HStack(alignment: .center, spacing: 1.2 * u) {
@@ -500,10 +500,10 @@ struct CassettePlayerView: View {
                 }
                 .frame(height: 8 * u)
             }
-            .frame(width: 39 * u, alignment: .topLeading)
-            .offset(x: 58 * u, y: 8 * u)
+            .frame(width: 36 * u, alignment: .topLeading)
+            .offset(x: 61 * u, y: 7.2 * u)
             pianoKeys(u: u)
-                .frame(width: 94 * u, height: 8.6 * u)
+                .frame(width: 94 * u, height: 8.3 * u)
                 .offset(x: 3 * u, y: 47 * u)
         }
     }
@@ -565,7 +565,7 @@ struct CassettePlayerView: View {
     // MARK: Cassette well
 
     private func cassetteWell(u: CGFloat) -> some View {
-        let tapeWidth: CGFloat = 46 * u
+        let tapeWidth: CGFloat = 50 * u
         let tapeHeight: CGFloat = tapeWidth * 0.64
         return ZStack {
             RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
@@ -600,7 +600,7 @@ struct CassettePlayerView: View {
                 )
                 .allowsHitTesting(false)
         }
-        .frame(width: 52 * u, height: 38 * u)
+        .frame(width: 56 * u, height: 39 * u)
         .clipShape(RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 1.1 * u, style: .continuous)
