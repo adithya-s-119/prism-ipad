@@ -36,7 +36,6 @@ final class AppModel {
     @ObservationIgnored private var artworkTrackId: String?
     @ObservationIgnored private var artworkCache: [String: URL] = [:]
     @ObservationIgnored private var widgetArtworkTrackId: String?
-    @ObservationIgnored var moodMixCache: [String: MoodMixResult] = [:]
 
     var isSignedIn: Bool { cookies.cookie != nil }
 
@@ -332,7 +331,6 @@ final class AppModel {
         if saved {
             player.errorMessage = nil
             library.resetYouTubeLikesTracking()
-            moodMixCache.removeAll()
             libraryRevision &+= 1
             Task { [weak self] in
                 await self?.syncLibrary()
@@ -344,7 +342,6 @@ final class AppModel {
     func signOut() {
         cookies.clear()
         library.resetYouTubeLikesTracking()
-        moodMixCache.removeAll()
         libraryRevision &+= 1
         remotePlaylists = []
         remoteAlbums = []

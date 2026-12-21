@@ -307,42 +307,6 @@ public actor InnerTubeClient {
         return InnerTubeParser.parseRadio(data)
     }
 
-    // MARK: - Moods
-
-    /// One mood's page (Workout, Chill, ...): shelves of playlists curated by YouTube Music.
-    public func moodPage(params: String) async throws -> HomeFeed {
-        let body: [String: Any] = [
-            "browseId": "FEmusic_moods_and_genres_category",
-            "params": params
-        ]
-        let data = try await post(endpoint: "browse", body: body, client: Self.webClient, sendAuth: false)
-        let feed = try InnerTubeParser.parseHome(data)
-        if !feed.sections.isEmpty { return feed }
-        let authed = try await post(endpoint: "browse", body: body, client: Self.webClient, sendAuth: true)
-        return try InnerTubeParser.parseHome(authed)
-    }
-
-    /// YouTube Music's live Moods & genres list, used to refresh a mood's saved params.
-    public func moodList() async throws -> HomeFeed {
-        let data = try await post(
-            endpoint: "browse",
-            body: ["browseId": "FEmusic_moods_and_genres"],
-            client: Self.webClient,
-            sendAuth: false
-        )
-        return try InnerTubeParser.parseHome(data)
-    }
-
-    /// Reads a public playlist without the account (fallback when a signed-in read fails).
-    public func publicBrowse(browseId: String, params: String? = nil) async throws -> CollectionPage {
-        var body: [String: Any] = ["browseId": browseId]
-        if let params, !params.isEmpty {
-            body["params"] = params
-        }
-        let data = try await post(endpoint: "browse", body: body, client: Self.webClient, sendAuth: false)
-        return try InnerTubeParser.parseCollection(data)
-    }
-
     // MARK: - Playlist mutations (signed in)
 
     static func rawPlaylistId(_ id: String) -> String {
