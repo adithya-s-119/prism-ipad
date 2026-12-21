@@ -32,25 +32,39 @@ struct NowPlayingView: View {
     var body: some View {
         ZStack {
             skinBackground
-            GeometryReader { proxy in
-                if let track = model.player.currentTrack {
-                    let isPortrait = proxy.size.width < proxy.size.height
-                    VStack(spacing: 0) {
-                        topBar
-                        skinContent(track: track, size: proxy.size, isPortrait: isPortrait)
+            if skin == .cassette, let track = model.player.currentTrack {
+                CassettePlayerView(
+                    track: track,
+                    onDismiss: { dismiss() },
+                    onShowQueue: { showQueue = true }
+                )
+                .ignoresSafeArea()
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer(minLength: 0)
+                }
+                .preferredColorScheme(.light)
+            } else {
+                GeometryReader { proxy in
+                    if let track = model.player.currentTrack {
+                        let isPortrait = proxy.size.width < proxy.size.height
+                        VStack(spacing: 0) {
+                            topBar
+                            skinContent(track: track, size: proxy.size, isPortrait: isPortrait)
+                        }
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .animation(.spring(response: 0.44, dampingFraction: 0.88), value: model.player.lyricsEnabled)
+                        .animation(.easeInOut(duration: 0.28), value: model.player.currentTrack?.videoId)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: playerSkin)
+                    } else {
+                        VStack(spacing: 16) {
+                            Text("Nothing playing")
+                                .font(.title2.weight(.semibold))
+                            Button("Close") { dismiss() }
+                                .glassButtonStyle()
+                        }
+                        .frame(width: proxy.size.width, height: proxy.size.height)
                     }
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .animation(.spring(response: 0.44, dampingFraction: 0.88), value: model.player.lyricsEnabled)
-                    .animation(.easeInOut(duration: 0.28), value: model.player.currentTrack?.videoId)
-                    .animation(.spring(response: 0.42, dampingFraction: 0.86), value: playerSkin)
-                } else {
-                    VStack(spacing: 16) {
-                        Text("Nothing playing")
-                            .font(.title2.weight(.semibold))
-                        Button("Close") { dismiss() }
-                            .glassButtonStyle()
-                    }
-                    .frame(width: proxy.size.width, height: proxy.size.height)
                 }
             }
         }
@@ -164,7 +178,7 @@ struct NowPlayingView: View {
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(skin == .nothing ? Color.white.opacity(0.9) : Color.primary.opacity(0.9))
+                        .foregroundStyle(topBarIconColor)
                         .frame(width: 40, height: 40)
                         .background { backButtonBackground }
                         .contentShape(Circle())
@@ -177,7 +191,7 @@ struct NowPlayingView: View {
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(skin == .nothing ? Color.white.opacity(0.9) : Color.primary.opacity(0.9))
+                        .foregroundStyle(topBarIconColor)
                         .frame(width: 40, height: 40)
                         .background { backButtonBackground }
                         .contentShape(Circle())
@@ -224,10 +238,21 @@ struct NowPlayingView: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
     }
 
+    private var topBarIconColor: Color {
+        if skin == .nothing { return Color.white.opacity(0.9) }
+        if skin == .cassette { return Color.black.opacity(0.72) }
+        return Color.primary.opacity(0.9)
+    }
+
     @ViewBuilder
     private var backButtonBackground: some View {
         let isLiquid = (GlassStyle(rawValue: glassStyle) ?? .off).isLiquid
-        if isLiquid, #available(iOS 26.0, *) {
+        if skin == .cassette {
+            Circle()
+                .fill(Color.white.opacity(0.55))
+                .overlay(Circle().stroke(Color.black.opacity(0.14), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        } else if isLiquid, #available(iOS 26.0, *) {
             Circle()
                 .fill(Color.clear)
                 .glassEffect(.regular, in: Circle())
