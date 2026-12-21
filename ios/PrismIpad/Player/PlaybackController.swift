@@ -58,6 +58,8 @@ final class PlaybackController {
     @ObservationIgnored private var radioPrefetchTask: Task<[Track], Never>?
     @ObservationIgnored private var prefetchedRadio: (videoId: String, tracks: [Track])?
     @ObservationIgnored private var suppressRadioPrefetchVideoId: String?
+    @ObservationIgnored private var lastPersistedPosition: TimeInterval = 0
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
     /// The song whose radio this queue is (Quick picks / Start Radio / Radio button), if any.
     /// A song radio keeps going whether or not the Autoplay setting is on.
     @ObservationIgnored private var radioSeedTrack: Track?
@@ -76,6 +78,7 @@ final class PlaybackController {
 
     /// Live playback clock for karaoke lyrics (reads AVPlayer directly for smooth 30 fps fills).
     var livePosition: TimeInterval {
+        guard player.currentItem != nil else { return currentTime }
         let seconds = player.currentTime().seconds
         return seconds.isFinite ? max(0, seconds) : currentTime
     }
@@ -102,6 +105,111 @@ final class PlaybackController {
         configureTimeControlObserver()
         configureNotifications()
         configureRemoteCommands()
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.persistSession()
+            }
+        }
+    }
+
+    // MARK: - Last-session persistence
+
+    private struct SavedPlaybackSession: Codable {
+        let track: Track
+        let tracks: [Track]
+        let index: Int
+        let position: Double
+        let repeatMode: RepeatMode
+        let isShuffled: Bool
+    }
+
+    private static let lastSessionKey = "prism.lastPlaybackSession"
+
+    /// Saves the current song, queue and position so the widget can retain "last now playing"
+    /// and start playback from the widget after the app was closed.
+    func persistSession() {
+        guard let track = currentTrack, !queue.tracks.isEmpty else { return }
+        let session = SavedPlaybackSession(
+            track: track,
+            tracks: queue.tracks,
+            index: queue.currentIndex ?? 0,
+            position: max(0, currentTime),
+            repeatMode: queue.repeatMode,
+            isShuffled: queue.isShuffled
+        )
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        UserDefaults.standard.set(data, forKey: Self.lastSessionKey)
+        lastPersistedPosition = currentTime
+    }
+
+    /// Loads the last saved song/queue paused, so the widget can show it and its playback
+    /// controls can resolve and start it without opening the app UI.
+    func restoreLastSessionIfAvailable() {
+        guard currentTrack == nil, queue.tracks.isEmpty else { return }
+        if let data = UserDefaults.standard.data(forKey: Self.lastSessionKey),
+           let saved = try? JSONDecoder().decode(SavedPlaybackSession.self, from: data),
+           !saved.track.videoId.isEmpty {
+            var tracks = saved.tracks.filter { !$0.videoId.isEmpty }
+            if tracks.isEmpty { tracks = [saved.track] }
+            var index = saved.index
+            if !tracks.indices.contains(index) || tracks[index].videoId != saved.track.videoId {
+                if let found = tracks.firstIndex(where: { $0.videoId == saved.track.videoId }) {
+                    index = found
+                } else {
+                    tracks.append(saved.track)
+                    index = tracks.count - 1
+                }
+            }
+            var restored = Queue(tracks: tracks, startAt: index)
+            restored.repeatMode = saved.repeatMode
+            restored.isShuffled = saved.isShuffled
+            queue = restored
+            currentTrack = saved.track
+            currentTime = max(0, saved.position)
+            expectedDuration = TimeInterval(saved.track.durationSeconds ?? 0)
+            duration = expectedDuration
+            lastPersistedPosition = currentTime
+            finishRestore(track: saved.track)
+            return
+        }
+        // First launch after an update: rebuild the last track from the widget snapshot.
+        if let snapshot = PrismWidgetStore.readSnapshot(),
+           let trackId = snapshot.trackId,
+           !trackId.isEmpty,
+           snapshot.hasTrack {
+            let track = Track(
+                videoId: trackId,
+                title: snapshot.title,
+                artist: snapshot.artist,
+                album: snapshot.album,
+                durationSeconds: snapshot.duration > 0 ? Int(snapshot.duration.rounded()) : nil,
+                thumbnailURL: nil
+            )
+            queue = Queue(tracks: [track], startAt: 0)
+            currentTrack = track
+            currentTime = min(max(0, snapshot.position), max(snapshot.duration, 0))
+            expectedDuration = max(snapshot.duration, 0)
+            duration = max(snapshot.duration, 0)
+            lastPersistedPosition = currentTime
+            finishRestore(track: track)
+        }
+    }
+
+    private func finishRestore(track: Track) {
+        isPlaying = false
+        isLoading = false
+        errorMessage = nil
+        manualLyricsTrackId = nil
+        lyricsLoadedTrackId = nil
+        lyricsTaskTrackId = nil
+        lyrics = nil
+        log.info("restored last session video=\(track.videoId, privacy: .public) position=\(self.currentTime, privacy: .public) tracks=\(self.queue.tracks.count, privacy: .public)")
+        updateNowPlayingInfo()
+        loadLyricsIfNeeded(for: track)
     }
 
     // MARK: - Transport
@@ -825,6 +933,9 @@ final class PlaybackController {
                 if let item = self.player.currentItem {
                     self.applyItemDuration(for: item, generation: self.itemGeneration)
                 }
+                if self.isPlaying, abs(self.currentTime - self.lastPersistedPosition) >= 5 {
+                    self.persistSession()
+                }
             }
         }
     }
@@ -1065,6 +1176,7 @@ final class PlaybackController {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         loadArtworkIfNeeded(for: track)
+        persistSession()
         onStateChanged?()
     }
 

@@ -89,6 +89,12 @@ final class AppModel {
                 self?.handleWidgetCommand(command)
             }
         }
+        // Restore the last song/queue so the widget can show it and start playback without
+        // opening the app (the widget's AudioPlaybackIntent runs in this process).
+        player.restoreLastSessionIfAvailable()
+        if let restoredTrack = player.currentTrack {
+            loadArtworkAndPalette(for: restoredTrack)
+        }
         Task { [client] in
             await client.warmUp()
         }
@@ -253,12 +259,21 @@ final class AppModel {
         }
         let isLiked = library.snapshot.likedTracks.contains { $0.videoId == track.videoId }
         let palette = artworkPalette
+        // Keep the previous cover/palette while the same track is restored at launch (or while
+        // new artwork loads), so the widget never flashes empty on relaunch.
+        let previous = PrismWidgetStore.readSnapshot()
+        let previousMatches = previous?.trackId == track.videoId
         var artworkFile: String?
         if widgetArtworkTrackId == track.videoId,
            let url = PrismWidgetStore.artworkURL(fileName: PrismWidgetConfig.artworkFileName),
            FileManager.default.fileExists(atPath: url.path) {
             artworkFile = PrismWidgetConfig.artworkFileName
+        } else if previousMatches {
+            artworkFile = previous?.artworkFile
         }
+        let primaryARGB = palette?.primary.argb ?? (previousMatches ? previous?.palettePrimaryARGB : nil)
+        let secondaryARGB = palette?.secondary.argb ?? (previousMatches ? previous?.paletteSecondaryARGB : nil)
+        let averageARGB = palette?.average.argb ?? (previousMatches ? previous?.paletteAverageARGB : nil)
         let snapshot = PrismNowPlayingSnapshot(
             trackId: track.videoId,
             title: track.title,
@@ -272,9 +287,9 @@ final class AppModel {
             canGoNext: true,
             isLiked: isLiked,
             artworkFile: artworkFile,
-            palettePrimaryARGB: palette?.primary.argb,
-            paletteSecondaryARGB: palette?.secondary.argb,
-            paletteAverageARGB: palette?.average.argb,
+            palettePrimaryARGB: primaryARGB,
+            paletteSecondaryARGB: secondaryARGB,
+            paletteAverageARGB: averageARGB,
             widgetShape: widgetShape,
             widgetLayout: widgetLayout
         )
