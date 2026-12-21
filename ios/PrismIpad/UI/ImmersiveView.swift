@@ -828,7 +828,7 @@ private struct ImmersiveStageView: View {
                             .kerning(skin == .cassette ? minDim * 0.005 : 0)
                             .foregroundStyle(ink.opacity(0.82))
                         Text(parts.hour + ":" + parts.minute)
-                            .font(clockFont(minDim: minDim))
+                            .font(clockFont(minDim: minDim, isPortrait: h > w))
                             .monospacedDigit()
                             .foregroundStyle(ink.opacity(0.94))
                             .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
@@ -854,8 +854,9 @@ private struct ImmersiveStageView: View {
         }
     }
 
-    private func clockFont(minDim: CGFloat) -> Font {
-        let size = minDim * (skin == .nothing || skin == .cassette ? 0.24 : 0.26)
+    private func clockFont(minDim: CGFloat, isPortrait: Bool) -> Font {
+        let base: CGFloat = isPortrait ? (skin == .nothing || skin == .cassette ? 0.28 : 0.30) : (skin == .nothing || skin == .cassette ? 0.24 : 0.26)
+        let size = minDim * base
         switch skin {
         case .nothing, .cassette:
             return .system(size: size, weight: .bold, design: .monospaced)
@@ -1017,77 +1018,101 @@ private struct CassetteStageView: View {
             let w = proxy.size.width
             let h = proxy.size.height
             let minDim = min(w, h)
-            let tapeWidth = min(w * 0.46, h * 0.54)
-            let tapeHeight = tapeWidth * 0.64
+            let isPortrait = h > w
             VStack(spacing: 0) {
-                Spacer(minLength: h * 0.09)
-                VStack(spacing: max(6, minDim * 0.014)) {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(ImmersiveClock.parts(context.date).date.uppercased())
-                            .font(.system(size: max(12, minDim * 0.023), weight: .semibold, design: .monospaced))
-                            .kerning(minDim * 0.007)
-                            .foregroundStyle(phos.opacity(0.8))
+                Spacer(minLength: h * (isPortrait ? 0.07 : 0.09))
+                displayBlock(minDim: minDim, w: w, h: h, isPortrait: isPortrait)
+                Spacer(minLength: h * (isPortrait ? 0.035 : 0.05))
+                if isPortrait {
+                    VStack(spacing: minDim * 0.028) {
+                        tapeView(width: min(w * 0.66, h * 0.42), minDim: minDim)
+                        infoColumn(minDim: minDim)
+                            .frame(width: min(w * 0.72, 460), alignment: .leading)
                     }
-                    PhosphorClockView(fontSize: min(w * 0.23, h * 0.33), color: phos)
-                    if let line = ImmersiveTrackInfo.currentLyricLine(lyrics: model.player.lyrics, time: model.player.currentTime) {
-                        Text(line)
-                            .font(.system(size: max(14, minDim * 0.034), weight: .semibold, design: .monospaced))
-                            .foregroundStyle(phos)
-                            .shadow(color: phos.opacity(0.55), radius: minDim * 0.009)
-                            .shadow(color: phos.opacity(0.22), radius: minDim * 0.032)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .padding(.horizontal, 40)
-                            .padding(.top, minDim * 0.008)
+                    .padding(.horizontal, 24)
+                } else {
+                    HStack(alignment: .center, spacing: minDim * 0.05) {
+                        tapeView(width: min(w * 0.46, h * 0.54), minDim: minDim)
+                        infoColumn(minDim: minDim)
+                            .frame(width: min(w * 0.40, 400), alignment: .leading)
                     }
+                    .padding(.horizontal, 28)
                 }
-                Spacer(minLength: h * 0.05)
-                HStack(alignment: .center, spacing: minDim * 0.05) {
-                    CassetteTapeBody(
-                        track: track,
-                        artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
-                        isPlaying: model.player.isPlaying,
-                        progress: progress,
-                        reduceMotion: reduceMotion,
-                        width: tapeWidth,
-                        height: tapeHeight
-                    )
-                    .scaleEffect(model.player.isPlaying ? 1 : 0.95)
-                    .brightness(model.player.isPlaying ? 0 : -0.22)
-                    .shadow(color: .black.opacity(0.6), radius: minDim * 0.03, y: minDim * 0.03)
-                    .animation(.easeInOut(duration: 1.2), value: model.player.isPlaying)
-
-                    VStack(alignment: .leading, spacing: max(3, minDim * 0.008)) {
-                        Text(track.title)
-                            .font(.system(size: max(18, minDim * 0.042), weight: .semibold, design: .monospaced))
-                            .foregroundStyle(paper)
-                            .lineLimit(2)
-                        Text(track.artist)
-                            .font(.system(size: max(12, minDim * 0.024), weight: .medium, design: .monospaced))
-                            .foregroundStyle(paper.opacity(0.62))
-                            .lineLimit(1)
-                        TapeStatusView(
-                            progress: progress,
-                            current: model.player.currentTime,
-                            duration: duration,
-                            isPlaying: model.player.isPlaying,
-                            color: phos
-                        )
-                        .padding(.top, minDim * 0.018)
-                        if let next = ImmersiveTrackInfo.nextTrack(tracks: model.player.queue.tracks, currentIndex: model.player.queue.currentIndex) {
-                            (Text("NEXT ▸ ").foregroundColor(phos)
-                                + Text("\(next.title)\(next.artist.isEmpty ? "" : " · \(next.artist)")").foregroundColor(paper.opacity(0.6)))
-                                .font(.system(size: max(10, minDim * 0.018), weight: .medium, design: .monospaced))
-                                .lineLimit(1)
-                                .padding(.top, minDim * 0.018)
-                        }
-                    }
-                    .frame(width: min(w * 0.40, 400), alignment: .leading)
-                }
-                .padding(.horizontal, 28)
-                Spacer(minLength: h * 0.09)
+                Spacer(minLength: h * (isPortrait ? 0.06 : 0.09))
             }
             .frame(width: w, height: h)
+        }
+    }
+
+    @ViewBuilder
+    private func displayBlock(minDim: CGFloat, w: CGFloat, h: CGFloat, isPortrait: Bool) -> some View {
+        VStack(spacing: max(6, minDim * 0.014)) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(ImmersiveClock.parts(context.date).date.uppercased())
+                    .font(.system(size: max(12, minDim * 0.023), weight: .semibold, design: .monospaced))
+                    .kerning(minDim * 0.007)
+                    .foregroundStyle(phos.opacity(0.8))
+            }
+            PhosphorClockView(
+                fontSize: isPortrait ? min(w * 0.26, h * 0.30) : min(w * 0.23, h * 0.33),
+                color: phos
+            )
+            if let line = ImmersiveTrackInfo.currentLyricLine(lyrics: model.player.lyrics, time: model.player.currentTime) {
+                Text(line)
+                    .font(.system(size: max(14, minDim * 0.034), weight: .semibold, design: .monospaced))
+                    .foregroundStyle(phos)
+                    .shadow(color: phos.opacity(0.55), radius: minDim * 0.009)
+                    .shadow(color: phos.opacity(0.22), radius: minDim * 0.032)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 40)
+                    .padding(.top, minDim * 0.008)
+            }
+        }
+    }
+
+    private func tapeView(width: CGFloat, minDim: CGFloat) -> some View {
+        let height = width * 0.64
+        return CassetteTapeBody(
+            track: track,
+            artworkURL: model.resolvedArtworkURL ?? track.thumbnailURL,
+            isPlaying: model.player.isPlaying,
+            progress: progress,
+            reduceMotion: reduceMotion,
+            width: width,
+            height: height
+        )
+        .scaleEffect(model.player.isPlaying ? 1 : 0.95)
+        .brightness(model.player.isPlaying ? 0 : -0.22)
+        .shadow(color: .black.opacity(0.6), radius: minDim * 0.03, y: minDim * 0.03)
+        .animation(.easeInOut(duration: 1.2), value: model.player.isPlaying)
+    }
+
+    private func infoColumn(minDim: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: max(3, minDim * 0.008)) {
+            Text(track.title)
+                .font(.system(size: max(18, minDim * 0.042), weight: .semibold, design: .monospaced))
+                .foregroundStyle(paper)
+                .lineLimit(2)
+            Text(track.artist)
+                .font(.system(size: max(12, minDim * 0.024), weight: .medium, design: .monospaced))
+                .foregroundStyle(paper.opacity(0.62))
+                .lineLimit(1)
+            TapeStatusView(
+                progress: progress,
+                current: model.player.currentTime,
+                duration: duration,
+                isPlaying: model.player.isPlaying,
+                color: phos
+            )
+            .padding(.top, minDim * 0.018)
+            if let next = ImmersiveTrackInfo.nextTrack(tracks: model.player.queue.tracks, currentIndex: model.player.queue.currentIndex) {
+                (Text("NEXT ? ").foregroundColor(phos)
+                    + Text("\(next.title)\(next.artist.isEmpty ? "" : " ? \(next.artist)")").foregroundColor(paper.opacity(0.6)))
+                    .font(.system(size: max(10, minDim * 0.018), weight: .medium, design: .monospaced))
+                    .lineLimit(1)
+                    .padding(.top, minDim * 0.018)
+            }
         }
     }
 }
@@ -1175,13 +1200,14 @@ private struct ImmersiveLyricsScreen: View {
             let w = proxy.size.width
             let h = proxy.size.height
             let minDim = min(w, h)
+            let isPortrait = h > w
             ZStack(alignment: .topTrailing) {
                 KaraokeLyricsView(
                     lyrics: lyrics,
                     romanized: model.player.romanizeLyrics ? model.player.romanizedLines : nil,
                     maxFontSize: min(w * 0.065, 64)
                 )
-                .padding(.horizontal, max(w * 0.08, 24))
+                .padding(.horizontal, max(w * (isPortrait ? 0.055 : 0.08), 24))
                 .padding(.top, 70)
                 .padding(.bottom, 84)
                 .mask(
@@ -1266,7 +1292,8 @@ private struct ImmersiveArtScreen: View {
             let w = proxy.size.width
             let h = proxy.size.height
             let minDim = min(w, h)
-            let artSize = min(w * 0.58, h * 0.60)
+            let isPortrait = h > w
+            let artSize = isPortrait ? min(w * 0.72, h * 0.50) : min(w * 0.58, h * 0.60)
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: max(12, minDim * 0.045)) {
                     Spacer(minLength: 60)

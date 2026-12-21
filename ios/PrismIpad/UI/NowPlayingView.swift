@@ -294,33 +294,53 @@ struct NowPlayingView: View {
 
     private func flowSkin(track: Track, size: CGSize, isPortrait: Bool) -> some View {
         let lyricsBeside = model.player.lyricsEnabled
-        return VStack(spacing: 0) {
+        if isPortrait {
+            return AnyView(VStack(spacing: 0) {
+                if lyricsBeside {
+                    flowStage(track: track, compact: true, isPortrait: true)
+                        .frame(height: max(size.height * 0.40, 250))
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                } else {
+                    flowStage(track: track, compact: false, isPortrait: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                flowBar(track: track, width: min(size.width - 28, 840))
+                    .padding(.bottom, 8)
+            })
+        }
+        return AnyView(VStack(spacing: 0) {
             HStack(spacing: 12) {
-                flowStage(track: track, compact: lyricsBeside)
+                flowStage(track: track, compact: lyricsBeside, isPortrait: false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if lyricsBeside {
                     lyricsArea(track: track)
-                        .frame(width: min(size.width * (isPortrait ? 0.44 : 0.36), 460))
+                        .frame(width: min(size.width * 0.36, 460))
                         .padding(.trailing, 16)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             flowBar(track: track, width: min(size.width - 40, 840))
                 .padding(.bottom, 10)
-        }
+        })
     }
 
-    private func flowStage(track: Track, compact: Bool) -> some View {
+    private func flowStage(track: Track, compact: Bool, isPortrait: Bool) -> some View {
         let tracks = model.player.queue.tracks
         let index = model.player.queue.currentIndex ?? 0
         return GeometryReader { proxy in
-            // Dot-Play: tall 5:7 cards (width = height * 0.715), up to three each side, the
-            // whole fan scaled as one to fit the room it has.
-            let visible = 3
-            let baseHeight = min(max(proxy.size.height * 0.60, 280), 560)
+            // Dot-Play: tall 5:7 cards (width = height * 0.715). Landscape shows three each side;
+            // portrait shows one each side so the front card stays large instead of shrinking.
+            let visible = isPortrait ? 1 : 3
+            let baseHeight: CGFloat = isPortrait
+                ? min(max(proxy.size.height * 0.78, 220), 420)
+                : min(max(proxy.size.height * 0.60, 280), 560)
             let baseWidth = baseHeight * 0.715
             let span = baseWidth * (2 * (0.66 + CGFloat(visible - 1) * 0.5) + 0.9)
-            let fit = min(1, proxy.size.width / max(span, 1), proxy.size.height / max(baseHeight * 1.06, 1))
+            let fitMax: CGFloat = isPortrait ? 1.15 : 1.0
+            let fit = min(fitMax, proxy.size.width / max(span, 1), proxy.size.height / max(baseHeight * 1.06, 1))
             ZStack {
                 ForEach(-visible...visible, id: \.self) { offset in
                     let target = index + offset
@@ -535,15 +555,32 @@ struct NowPlayingView: View {
 
     private func nothingSkin(track: Track, size: CGSize, isPortrait: Bool) -> some View {
         let lyricsBeside = model.player.lyricsEnabled
-        return VStack(spacing: 0) {
+        if isPortrait {
+            return AnyView(VStack(spacing: 0) {
+                if lyricsBeside {
+                    nothingArtColumn(track: track, size: size, isPortrait: true)
+                        .padding(.top, 2)
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 12)
+                } else {
+                    Spacer(minLength: 0)
+                    nothingArtColumn(track: track, size: size, isPortrait: true)
+                    Spacer(minLength: 0)
+                }
+                nothingDock(track: track, width: min(size.width - 28, 720))
+                    .padding(.bottom, 8)
+            })
+        }
+        return AnyView(VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 28) {
                 if lyricsBeside {
-                    nothingArtColumn(track: track, size: size)
+                    nothingArtColumn(track: track, size: size, isPortrait: false)
                     lyricsArea(track: track)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Spacer(minLength: 0)
-                    nothingArtColumn(track: track, size: size)
+                    nothingArtColumn(track: track, size: size, isPortrait: false)
                     Spacer(minLength: 0)
                 }
             }
@@ -551,11 +588,18 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             nothingDock(track: track, width: min(size.width - 56, 720))
                 .padding(.bottom, 12)
-        }
+        })
     }
 
-    private func nothingArtColumn(track: Track, size: CGSize) -> some View {
-        let artSize = min(max(size.width * 0.30, 190), 360)
+    private func nothingArtColumn(track: Track, size: CGSize, isPortrait: Bool) -> some View {
+        let artSize: CGFloat
+        if isPortrait {
+            let ratio: CGFloat = model.player.lyricsEnabled ? 0.38 : 0.52
+            artSize = min(max(size.width * ratio, 180), model.player.lyricsEnabled ? 280 : 380)
+        } else {
+            artSize = min(max(size.width * 0.30, 190), 360)
+        }
+        let columnWidth: CGFloat = isPortrait ? min(size.width - 40, 560) : max(artSize, 260)
         return VStack(spacing: 16) {
             ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: artSize, cornerRadius: 4)
                 .overlay(Rectangle().stroke(Color.white.opacity(0.12), lineWidth: 1))
@@ -582,7 +626,7 @@ struct NowPlayingView: View {
                 errorBanner(error)
             }
         }
-        .frame(width: max(artSize, 260))
+        .frame(width: columnWidth)
     }
 
     private func nothingDock(track: Track, width: CGFloat) -> some View {
@@ -679,34 +723,32 @@ struct NowPlayingView: View {
 
     private func vinylSkin(track: Track, size: CGSize, isPortrait: Bool) -> some View {
         let lyricsBeside = model.player.lyricsEnabled
+        if isPortrait {
+            let recordSize: CGFloat = min(
+                max(size.width * (lyricsBeside ? 0.48 : 0.68), 200),
+                lyricsBeside ? 360 : 460
+            )
+            return AnyView(VStack(spacing: 0) {
+                vinylRecordColumn(track: track, recordSize: recordSize, spacing: 10)
+                    .padding(.top, 4)
+                if lyricsBeside {
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 16)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                vinylDock(track: track, width: min(size.width - 28, 760))
+                    .padding(.bottom, 8)
+            })
+        }
         let columnWidth = min(max(size.width * (lyricsBeside ? 0.38 : 0.5), 280), 460)
         let recordSize = min(columnWidth, max(size.height * 0.46, 180))
-        let cream = Color(red: 239 / 255, green: 227 / 255, blue: 203 / 255)
-        return VStack(spacing: 0) {
+        return AnyView(VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 24) {
                 if !lyricsBeside { Spacer(minLength: 0) }
-                VStack(spacing: 14) {
-                    VinylPlayerRecordView(
-                        track: track,
-                        recordSize: recordSize,
-                        isPlaying: model.player.isPlaying,
-                        progress: displayedProgress,
-                        reduceMotion: reduceMotion
-                    )
-                    .frame(width: recordSize, height: recordSize)
-                    VStack(spacing: 3) {
-                        Text(track.title)
-                            .font(.system(size: 28, weight: .regular, design: .serif))
-                            .foregroundStyle(cream)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                        Text(track.artist.lowercased())
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(cream.opacity(0.8))
-                            .lineLimit(1)
-                    }
-                }
-                .frame(width: max(columnWidth, recordSize))
+                vinylRecordColumn(track: track, recordSize: recordSize, spacing: 14)
+                    .frame(width: max(columnWidth, recordSize))
                 if lyricsBeside {
                     lyricsArea(track: track)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -718,6 +760,31 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             vinylDock(track: track, width: min(size.width - 56, 760))
                 .padding(.bottom, 10)
+        })
+    }
+
+    private func vinylRecordColumn(track: Track, recordSize: CGFloat, spacing: CGFloat) -> some View {
+        let cream = Color(red: 239 / 255, green: 227 / 255, blue: 203 / 255)
+        return VStack(spacing: spacing) {
+            VinylPlayerRecordView(
+                track: track,
+                recordSize: recordSize,
+                isPlaying: model.player.isPlaying,
+                progress: displayedProgress,
+                reduceMotion: reduceMotion
+            )
+            .frame(width: recordSize, height: recordSize)
+            VStack(spacing: 3) {
+                Text(track.title)
+                    .font(.system(size: 28, weight: .regular, design: .serif))
+                    .foregroundStyle(cream)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                Text(track.artist.lowercased())
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(cream.opacity(0.8))
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -756,7 +823,7 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func portraitLayout(track: Track, size: CGSize) -> some View {
-        let contentWidth = min(size.width - 48, 640)
+        let contentWidth = min(size.width - 40, 660)
         if model.player.lyricsEnabled {
             // Portrait with lyrics: compact song header, big lyrics in the middle, controls at the bottom.
             VStack(spacing: 0) {
@@ -901,7 +968,7 @@ struct NowPlayingView: View {
 
     private func portraitHeader(track: Track) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 56, cornerRadius: 10)
+            ArtworkView(url: model.resolvedArtworkURL ?? track.thumbnailURL, size: 64, cornerRadius: 12)
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
