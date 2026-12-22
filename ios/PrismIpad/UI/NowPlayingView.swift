@@ -532,8 +532,9 @@ struct NowPlayingView: View {
             .background(Capsule().fill(Color.white.opacity(0.08)))
             .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.8))
 
-            // Right: lyrics, queue, volume
+            // Right: karaoke, lyrics, queue, volume
             HStack(spacing: 4) {
+                karaokeToggleButton
                 lyricsToggleButton
                 queueButton
                 HStack(spacing: 4) {
@@ -702,6 +703,7 @@ struct NowPlayingView: View {
                 if showsRomanizeButton {
                     romanizeToggleButton
                 }
+                karaokeToggleButton
                 lyricsToggleButton
                 queueButton
             }
@@ -802,6 +804,7 @@ struct NowPlayingView: View {
                 if showsRomanizeButton {
                     romanizeToggleButton
                 }
+                karaokeToggleButton
                 lyricsToggleButton
                 airPlayCircle
                 queueButton
@@ -1097,6 +1100,24 @@ struct NowPlayingView: View {
                 }
             }
             Button {
+                model.player.setKaraokeEnabled(!model.player.karaokeEnabled)
+            } label: {
+                Label(
+                    model.player.karaokeEnabled ? "Turn Karaoke Off" : "Karaoke (lower vocals)",
+                    systemImage: "music.mic"
+                )
+            }
+            Menu {
+                karaokeLevelButton("0% ? remove vocals", level: 0)
+                karaokeLevelButton("10% vocals", level: 0.10)
+                karaokeLevelButton("15% vocals", level: 0.15)
+                karaokeLevelButton("25% vocals", level: 0.25)
+                karaokeLevelButton("50% vocals", level: 0.50)
+                karaokeLevelButton("100% ? original", level: 1.0)
+            } label: {
+                Label("Karaoke vocal level", systemImage: "slider.horizontal.3")
+            }
+            Button {
                 showImmersive = true
             } label: {
                 Label("Immersive Mode", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -1121,6 +1142,22 @@ struct NowPlayingView: View {
             return "\(track.artist) — \(album)"
         }
         return track.artist
+    }
+
+    @ViewBuilder
+    private func karaokeLevelButton(_ title: String, level: Double) -> some View {
+        Button {
+            model.player.setKaraokeVocalLevel(level)
+            if level < 1 {
+                model.player.setKaraokeEnabled(true)
+            }
+        } label: {
+            if abs(model.player.karaokeVocalLevel - level) < 0.005 {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 
     private func errorBanner(_ error: String) -> some View {
@@ -1354,6 +1391,27 @@ struct NowPlayingView: View {
         .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
     }
 
+    private var karaokeToggleButton: some View {
+        Button {
+            model.player.setKaraokeEnabled(!model.player.karaokeEnabled)
+        } label: {
+            Image(systemName: "music.mic")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(model.player.karaokeEnabled ? Color.white : Color.primary.opacity(0.85))
+                .frame(width: 42, height: 42)
+                .background(
+                    Circle().fill(
+                        model.player.karaokeEnabled
+                            ? themeAccent.opacity(0.9)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                    )
+                )
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.player.karaokeEnabled)
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.player.karaokeEnabled ? "Turn karaoke off" : "Karaoke (lower vocals)")
+    }
+
     private var showsRomanizeButton: Bool {
         model.player.lyricsEnabled && model.player.canRomanizeCurrentLyrics
     }
@@ -1403,6 +1461,7 @@ struct NowPlayingView: View {
     private func portraitUtilityRow(width: CGFloat) -> some View {
         HStack(spacing: 10) {
             lyricsToggleButton
+            karaokeToggleButton
             if showsRomanizeButton {
                 romanizeToggleButton
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -1425,6 +1484,7 @@ struct NowPlayingView: View {
                     romanizeToggleButton
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
+                karaokeToggleButton
                 lyricsToggleButton
                 queueButton
             }

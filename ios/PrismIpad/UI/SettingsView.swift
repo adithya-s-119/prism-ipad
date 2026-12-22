@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage("romanizeLyrics") private var romanizeLyrics = false
     @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
     @AppStorage("playerSkin") private var playerSkin = PlayerSkin.apple.rawValue
+    @AppStorage("karaokeEnabled") private var karaokeEnabled = false
+    @AppStorage("karaokeVocalLevel") private var karaokeVocalLevel = 0.15
     @AppStorage("kineticStyle") private var kineticStyle = KineticStyleChoice.auto.rawValue
     @AppStorage("kineticMotionLevel") private var kineticMotionLevel = "calm"
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
@@ -80,6 +82,12 @@ struct SettingsView: View {
         }
         .onChange(of: romanizeLyrics) { _, enabled in
             model.player.setRomanizeLyrics(enabled)
+        }
+        .onChange(of: karaokeEnabled) { _, enabled in
+            model.player.setKaraokeEnabled(enabled)
+        }
+        .onChange(of: karaokeVocalLevel) { _, level in
+            model.player.setKaraokeVocalLevel(level)
         }
         .onChange(of: widgetShape) { _, _ in
             model.syncWidget()
@@ -455,6 +463,24 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Karaoke (lower vocals)", isOn: $karaokeEnabled)
+                if karaokeEnabled {
+                    HStack {
+                        Text("Vocal level")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int((karaokeVocalLevel * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $karaokeVocalLevel, in: 0...1, step: 0.05)
+                }
+                Text("Turns down centre-panned vocals while the song plays (Prism's Sing-style karaoke). 0% removes them as much as possible; higher values leave more of the original vocal. Works best on stereo tracks and can thin centre-panned bass.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Immersive kinetic lyrics")

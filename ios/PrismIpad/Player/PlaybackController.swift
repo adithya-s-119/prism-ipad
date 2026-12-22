@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MediaPlayer
+import MediaToolbox
 import Observation
 import os
 import PrismKit
@@ -25,6 +26,10 @@ final class PlaybackController {
     private(set) var stopAfterCurrentTrack = false
     var errorMessage: String?
     var lyricsEnabled = true
+    /// Karaoke / Sing-style vocal reduction: centre-panned vocals are turned down by
+    /// `1 - karaokeVocalLevel`; 0 leaves the original mix untouched.
+    var karaokeEnabled = false
+    var karaokeVocalLevel: Double = 0.15
     @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
     /// Called whenever playback metadata changes (track, play/pause, seek, duration, ...) so the
     /// home-screen widget can refresh its snapshot.
@@ -57,6 +62,9 @@ final class PlaybackController {
     @ObservationIgnored private var itemGeneration = 0
     @ObservationIgnored private var isHandlingFailure = false
     @ObservationIgnored private var resourceLoader: StreamResourceLoader?
+    @ObservationIgnored private var karaokeProcessor: KaraokeAudioProcessor?
+    @ObservationIgnored private var karaokeTap: MTAudioProcessingTap?
+    @ObservationIgnored private var karaokeAudioMix: AVMutableAudioMix?
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
     @ObservationIgnored private var nowPlayingArtworkToken = 0
@@ -574,6 +582,13 @@ final class PlaybackController {
         log.info("attach gen=\(generation, privacy: .public) host=\(stream.url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
+        if karaokeEnabled {
+            installKaraokeTap(on: item)
+        } else {
+            karaokeTap = nil
+            karaokeProcessor = nil
+            karaokeAudioMix = nil
+        }
         errorMessage = nil
         activateAudioSession()
         if let resumeAt, resumeAt > 0 {
@@ -612,6 +627,55 @@ final class PlaybackController {
         let asset = AVURLAsset(url: proxyURL)
         asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.prism.music.ios.asset-resource"))
         return AVPlayerItem(asset: asset)
+    }
+
+    // MARK: - Karaoke (lower vocals)
+
+    private var karaokeReduction: Float {
+        karaokeEnabled ? Float(1 - min(max(karaokeVocalLevel, 0), 1)) : 0
+    }
+
+    func setKaraokeEnabled(_ enabled: Bool) {
+        guard karaokeEnabled != enabled else { return }
+        karaokeEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "karaokeEnabled")
+        if enabled {
+            if let item = player.currentItem, karaokeTap == nil {
+                installKaraokeTap(on: item)
+            } else {
+                karaokeProcessor?.setReduction(karaokeReduction)
+            }
+        } else {
+            karaokeProcessor?.setReduction(0)
+        }
+    }
+
+    func setKaraokeVocalLevel(_ level: Double) {
+        karaokeVocalLevel = min(max(level, 0), 1)
+        UserDefaults.standard.set(karaokeVocalLevel, forKey: "karaokeVocalLevel")
+        karaokeProcessor?.setReduction(karaokeReduction)
+    }
+
+    /// Attaches an MTAudioProcessingTap to the current item's audio track. The item's audio track
+    /// is loaded asynchronously (the asset is served by StreamResourceLoader), then the mix is set.
+    private func installKaraokeTap(on item: AVPlayerItem) {
+        let processor = KaraokeAudioProcessor(reduction: karaokeReduction)
+        guard let tap = processor.makeTap() else { return }
+        karaokeProcessor = processor
+        karaokeTap = tap
+        let generation = itemGeneration
+        let asset = item.asset
+        Task { [weak self, weak item] in
+            let tracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+            guard let track = tracks.first else { return }
+            guard let self, let item, self.itemGeneration == generation, item === self.player.currentItem else { return }
+            let params = AVMutableAudioMixInputParameters(track: track)
+            params.audioTapProcessor = tap
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = [params]
+            self.karaokeAudioMix = mix
+            item.audioMix = mix
+        }
     }
 
     // MARK: - Stall watchdog

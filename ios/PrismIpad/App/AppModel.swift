@@ -68,6 +68,10 @@ final class AppModel {
         let lyricsEnabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
         player.lyricsEnabled = lyricsEnabled
         player.romanizeLyrics = UserDefaults.standard.bool(forKey: "romanizeLyrics")
+        player.karaokeEnabled = UserDefaults.standard.bool(forKey: "karaokeEnabled")
+        if let storedVocalLevel = UserDefaults.standard.object(forKey: "karaokeVocalLevel") as? Double {
+            player.karaokeVocalLevel = min(max(storedVocalLevel, 0), 1)
+        }
         player.onTrackStarted = { [weak self] track in
             self?.library.recordPlay(track)
             self?.loadArtworkAndPalette(for: track)
