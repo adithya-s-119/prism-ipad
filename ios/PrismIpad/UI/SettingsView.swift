@@ -478,7 +478,12 @@ struct SettingsView: View {
                     }
                     Slider(value: $karaokeVocalLevel, in: 0...1, step: 0.05)
                 }
-                Text("Turns down centre-panned vocals while the song plays (Prism's Sing-style karaoke). 0% removes them as much as possible; higher values leave more of the original vocal. Works best on stereo tracks and can thin centre-panned bass.")
+                if let status = model.player.karaokeStemStatus {
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Uses Spleeter ML vocal separation (Prism's Sing): the song's vocals are separated on-device in the background, then subtracted as it plays. Until separation finishes, a quick centre-channel reduction is used. 0% leaves no lead vocal; higher values leave more of the original vocal.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

@@ -16,3 +16,6 @@ xcuserdata/
 /ios/PrismIpad.xcodeproj/
 /ios/build/
 /ios/PrismKit/.build/
+
+# Downloaded ONNX Runtime xcframework (fetched by build_ipa.sh)
+/ios/Vendor/

@@ -11,6 +11,7 @@ import os
 /// 1 (vocals out).
 final class KaraokeAudioProcessor {
     private let reductionLock = OSAllocatedUnfairLock(initialState: Float(0))
+    private let stemLock = OSAllocatedUnfairLock<MappedVocalStem?>(initialState: nil)
 
     // Audio-thread state, set in prepare().
     private var sampleRate: Float = 48_000
@@ -23,6 +24,7 @@ final class KaraokeAudioProcessor {
     private var lowAlpha: Float = 0.02
     private var lowMid: Float = 0
     private var current: Float = 0
+    private var mlBlend: Float = 0
 
     init(reduction: Float) {
         setReduction(reduction)
@@ -31,6 +33,10 @@ final class KaraokeAudioProcessor {
     func setReduction(_ value: Float) {
         let clamped = min(max(value, 0), 1)
         reductionLock.withLock { $0 = clamped }
+    }
+
+    func setVocalStem(_ stem: MappedVocalStem?) {
+        stemLock.withLock { $0 = stem }
     }
 
     func makeTap() -> MTAudioProcessingTap? {
@@ -54,16 +60,22 @@ final class KaraokeAudioProcessor {
         } process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
             let storage = MTAudioProcessingTapGetStorage(tap)
             let processor = Unmanaged<KaraokeAudioProcessor>.fromOpaque(storage).takeUnretainedValue()
+            var timeRange = CMTimeRange()
             let status = MTAudioProcessingTapGetSourceAudio(
                 tap,
                 numberFrames,
                 bufferListInOut,
                 flagsOut,
-                nil,
+                &timeRange,
                 numberFramesOut
             )
             guard status == noErr else { return }
-            processor.process(bufferList: bufferListInOut, frames: Int(numberFramesOut.pointee))
+            let startTime = timeRange.start.seconds
+            processor.process(
+                bufferList: bufferListInOut,
+                frames: Int(numberFramesOut.pointee),
+                startTime: startTime.isFinite ? startTime : Double.nan
+            )
         }
         var tap: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(
@@ -92,6 +104,7 @@ final class KaraokeAudioProcessor {
         smooth = 1 - exp(-1 / (0.012 * rate))
         lowMid = 0
         current = 0
+        mlBlend = 0
         prepared = true
     }
 
@@ -99,28 +112,38 @@ final class KaraokeAudioProcessor {
         prepared = false
         lowMid = 0
         current = 0
+        mlBlend = 0
     }
 
-    fileprivate func process(bufferList: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
+    fileprivate func process(bufferList: UnsafeMutablePointer<AudioBufferList>, frames: Int, startTime: Double) {
         guard prepared, frames > 0, channels >= 2 else { return }
         let target = reductionLock.withLock { $0 }
+        let stem = stemLock.withLock { $0 }
         let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
         if isInterleaved {
-            processInterleaved(buffers: buffers, frames: frames, target: target)
+            processInterleaved(buffers: buffers, frames: frames, target: target, startTime: startTime, stem: stem)
         } else {
-            processPlanar(buffers: buffers, frames: frames, target: target)
+            processPlanar(buffers: buffers, frames: frames, target: target, startTime: startTime, stem: stem)
         }
     }
 
-    private func processPlanar(buffers: UnsafeMutableAudioBufferListPointer, frames: Int, target: Float) {
+    private func processPlanar(
+        buffers: UnsafeMutableAudioBufferListPointer,
+        frames: Int,
+        target: Float,
+        startTime: Double,
+        stem: MappedVocalStem?
+    ) {
         guard buffers.count >= 2,
               let leftRaw = buffers[0].mData,
               let rightRaw = buffers[1].mData else { return }
+        let rate = Double(sampleRate)
         if isFloat && bitsPerChannel == 32 {
             let left = leftRaw.assumingMemoryBound(to: Float.self)
             let right = rightRaw.assumingMemoryBound(to: Float.self)
             for frame in 0..<frames {
-                let (nl, nr) = processed(left[frame], right[frame], target: target)
+                let time = startTime + Double(frame) / rate
+                let (nl, nr) = processed(left[frame], right[frame], target: target, time: time, stem: stem)
                 left[frame] = nl
                 right[frame] = nr
             }
@@ -128,49 +151,81 @@ final class KaraokeAudioProcessor {
             let left = leftRaw.assumingMemoryBound(to: Int16.self)
             let right = rightRaw.assumingMemoryBound(to: Int16.self)
             for frame in 0..<frames {
+                let time = startTime + Double(frame) / rate
                 let l = Float(left[frame]) / 32_768
                 let r = Float(right[frame]) / 32_768
-                let (nl, nr) = processed(l, r, target: target)
+                let (nl, nr) = processed(l, r, target: target, time: time, stem: stem)
                 left[frame] = Int16(max(-32_768, min(32_767, nl * 32_768)))
                 right[frame] = Int16(max(-32_768, min(32_767, nr * 32_768)))
             }
         }
     }
 
-    private func processInterleaved(buffers: UnsafeMutableAudioBufferListPointer, frames: Int, target: Float) {
+    private func processInterleaved(
+        buffers: UnsafeMutableAudioBufferListPointer,
+        frames: Int,
+        target: Float,
+        startTime: Double,
+        stem: MappedVocalStem?
+    ) {
         guard let raw = buffers[0].mData else { return }
         let stride = channels
+        let rate = Double(sampleRate)
         if isFloat && bitsPerChannel == 32 {
             let samples = raw.assumingMemoryBound(to: Float.self)
             for frame in 0..<frames {
+                let time = startTime + Double(frame) / rate
                 let base = frame * stride
-                let (nl, nr) = processed(samples[base], samples[base + 1], target: target)
+                let (nl, nr) = processed(samples[base], samples[base + 1], target: target, time: time, stem: stem)
                 samples[base] = nl
                 samples[base + 1] = nr
             }
         } else if !isFloat && bitsPerChannel == 16 {
             let samples = raw.assumingMemoryBound(to: Int16.self)
             for frame in 0..<frames {
+                let time = startTime + Double(frame) / rate
                 let base = frame * stride
                 let l = Float(samples[base]) / 32_768
                 let r = Float(samples[base + 1]) / 32_768
-                let (nl, nr) = processed(l, r, target: target)
+                let (nl, nr) = processed(l, r, target: target, time: time, stem: stem)
                 samples[base] = Int16(max(-32_768, min(32_767, nl * 32_768)))
                 samples[base + 1] = Int16(max(-32_768, min(32_767, nr * 32_768)))
             }
         }
     }
 
-    private func processed(_ left: Float, _ right: Float, target: Float) -> (Float, Float) {
+    private func processed(
+        _ left: Float,
+        _ right: Float,
+        target: Float,
+        time: Double,
+        stem: MappedVocalStem?
+    ) -> (Float, Float) {
         current += (target - current) * smooth
         let mid = (left + right) * 0.5
         lowMid += lowAlpha * (mid - lowMid)
         let amount = current
-        if amount <= 0.0005 { return (left, right) }
-        let voiceBand = mid - lowMid
-        let newLeft = left - amount * voiceBand
-        let newRight = right - amount * voiceBand
-        return (clamp(newLeft), clamp(newRight))
+        let quickL: Float
+        let quickR: Float
+        if amount <= 0.0005 {
+            quickL = left
+            quickR = right
+        } else {
+            let voiceBand = mid - lowMid
+            quickL = left - amount * voiceBand
+            quickR = right - amount * voiceBand
+        }
+        let hasML = stem != nil && amount > 0.0005 && time.isFinite
+        mlBlend += ((hasML ? 1 : 0) - mlBlend) * smooth
+        if mlBlend > 0.001, let stem, amount > 0.0005, time.isFinite {
+            let vocal = stem.sample(atFrame: time * KaraokeStemSeparator.rate)
+            let mlL = left - amount * vocal.0
+            let mlR = right - amount * vocal.1
+            let outL = quickL + (mlL - quickL) * mlBlend
+            let outR = quickR + (mlR - quickR) * mlBlend
+            return (clamp(outL), clamp(outR))
+        }
+        return (clamp(quickL), clamp(quickR))
     }
 
     private func clamp(_ value: Float) -> Float {

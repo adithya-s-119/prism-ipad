@@ -30,6 +30,8 @@ final class PlaybackController {
     /// `1 - karaokeVocalLevel`; 0 leaves the original mix untouched.
     var karaokeEnabled = false
     var karaokeVocalLevel: Double = 0.15
+    /// Status of the Spleeter ML vocal separation for the current song, shown in Settings.
+    private(set) var karaokeStemStatus: String?
     @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
     /// Called whenever playback metadata changes (track, play/pause, seek, duration, ...) so the
     /// home-screen widget can refresh its snapshot.
@@ -65,6 +67,10 @@ final class PlaybackController {
     @ObservationIgnored private var karaokeProcessor: KaraokeAudioProcessor?
     @ObservationIgnored private var karaokeTap: MTAudioProcessingTap?
     @ObservationIgnored private var karaokeAudioMix: AVMutableAudioMix?
+    @ObservationIgnored private var currentStream: ResolvedStream?
+    @ObservationIgnored private var karaokeStemTask: Task<Void, Never>?
+    @ObservationIgnored private var karaokeStemTrackId: String?
+    @ObservationIgnored private var loadedVocalStem: MappedVocalStem?
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
     @ObservationIgnored private var nowPlayingArtworkToken = 0
@@ -582,12 +588,15 @@ final class PlaybackController {
         log.info("attach gen=\(generation, privacy: .public) host=\(stream.url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
+        currentStream = stream
         if karaokeEnabled {
             installKaraokeTap(on: item)
+            prepareKaraokeStem(for: currentTrack, stream: stream)
         } else {
             karaokeTap = nil
             karaokeProcessor = nil
             karaokeAudioMix = nil
+            cancelKaraokeStem()
         }
         errorMessage = nil
         activateAudioSession()
@@ -645,8 +654,10 @@ final class PlaybackController {
             } else {
                 karaokeProcessor?.setReduction(karaokeReduction)
             }
+            prepareKaraokeStem(for: currentTrack, stream: currentStream)
         } else {
             karaokeProcessor?.setReduction(0)
+            cancelKaraokeStem()
         }
     }
 
@@ -654,6 +665,68 @@ final class PlaybackController {
         karaokeVocalLevel = min(max(level, 0), 1)
         UserDefaults.standard.set(karaokeVocalLevel, forKey: "karaokeVocalLevel")
         karaokeProcessor?.setReduction(karaokeReduction)
+    }
+
+    /// Starts (or reuses) Spleeter ML vocal separation for the current song. Until the stem is
+    /// ready, the tap's quick centre-channel reduction keeps karaoke working; once ready, the
+    /// ML vocal stem is subtracted instead.
+    private func prepareKaraokeStem(for track: Track?, stream: ResolvedStream?) {
+        guard karaokeEnabled, let track, let stream else {
+            cancelKaraokeStem()
+            return
+        }
+        let videoId = track.videoId
+        if karaokeStemTrackId == videoId, karaokeStemTask != nil {
+            return
+        }
+        karaokeStemTask?.cancel()
+        karaokeStemTask = nil
+        karaokeStemTrackId = nil
+        loadedVocalStem = nil
+        karaokeProcessor?.setVocalStem(nil)
+        let existingURL = KaraokeStemSeparator.stemURL(for: videoId)
+        if let stem = MappedVocalStem(url: existingURL) {
+            loadedVocalStem = stem
+            karaokeProcessor?.setVocalStem(stem)
+            karaokeStemStatus = "ML vocals ready"
+            return
+        }
+        karaokeStemTrackId = videoId
+        karaokeStemStatus = "Preparing ML vocals? 0%"
+        karaokeStemTask = Task { [weak self] in
+            let result = await KaraokeStemSeparator.separate(stream: stream, videoId: videoId) { [weak self] progress in
+                let percent = Int((progress * 100).rounded())
+                Task { @MainActor in
+                    guard let self, self.karaokeStemTrackId == videoId else { return }
+                    self.karaokeStemStatus = "Preparing ML vocals? \(percent)%"
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            guard self.karaokeEnabled, self.currentTrack?.videoId == videoId else { return }
+            switch result {
+            case .success(let url):
+                if let stem = MappedVocalStem(url: url) {
+                    self.loadedVocalStem = stem
+                    self.karaokeProcessor?.setVocalStem(stem)
+                    self.karaokeStemStatus = "ML vocals ready"
+                } else {
+                    self.karaokeStemStatus = "Couldn't load the separated vocals"
+                }
+            case .failure(let message):
+                self.karaokeStemTask = nil
+                self.karaokeStemTrackId = nil
+                self.karaokeStemStatus = "ML separation failed: \(message)"
+            }
+        }
+    }
+
+    private func cancelKaraokeStem() {
+        karaokeStemTask?.cancel()
+        karaokeStemTask = nil
+        karaokeStemTrackId = nil
+        loadedVocalStem = nil
+        karaokeProcessor?.setVocalStem(nil)
+        karaokeStemStatus = nil
     }
 
     /// Attaches an MTAudioProcessingTap to the current item's audio track. The item's audio track
