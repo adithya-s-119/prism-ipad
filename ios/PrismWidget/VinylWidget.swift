@@ -3,6 +3,15 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
+/// Widget families shared by the Vinyl and Cassette music widgets so both can be added at the
+/// same size and stacked together on the Home Screen.
+let prismMusicWidgetFamilies: [WidgetFamily] = [
+    .systemSmall,
+    .systemMedium,
+    .systemLarge,
+    .systemExtraLarge
+]
+
 /// Turntable-style Now Playing widget: album cover on the left, a spinning vinyl record with
 /// tonearm on the right, and song info + transport controls along the bottom.
 struct PrismVinylWidget: Widget {
@@ -12,12 +21,7 @@ struct PrismVinylWidget: Widget {
         }
         .configurationDisplayName("Vinyl")
         .description("A spinning vinyl record with your cover, tonearm and playback controls.")
-        .supportedFamilies([
-            .systemSmall,
-            .systemMedium,
-            .systemLarge,
-            .systemExtraLarge
-        ])
+        .supportedFamilies(prismMusicWidgetFamilies)
     }
 }
 

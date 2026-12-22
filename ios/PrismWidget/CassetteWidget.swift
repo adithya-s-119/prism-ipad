@@ -11,13 +11,9 @@ struct PrismCassetteWidget: Widget {
             PrismCassetteWidgetView(entry: entry)
         }
         .configurationDisplayName("Cassette")
-        .description("Your song on a cassette tape with turning reels, cover label, progress and controls.")
-        .supportedFamilies([
-            .systemSmall,
-            .systemMedium,
-            .systemLarge,
-            .systemExtraLarge
-        ])
+        .description("Your song on a plain cassette tape with a printed cover label and turning reels.")
+        .supportedFamilies(prismMusicWidgetFamilies)
+        .contentMarginsDisabled()
     }
 }
 
@@ -469,7 +465,7 @@ struct PrismCassetteWidgetView: View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
-            let pad: CGFloat = 10
+            let pad: CGFloat = 4
             let tapeWidth = min(w - pad * 2, (h - pad * 2) * 1.5625)
             WidgetCassetteTapeView(
                 snapshot: snapshot,
