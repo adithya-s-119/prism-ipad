@@ -460,172 +460,28 @@ struct WidgetCassetteMouthShape: Shape {
 
 struct PrismCassetteWidgetView: View {
     let entry: PrismNowPlayingEntry
-    @Environment(\.widgetFamily) private var family
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var snapshot: PrismNowPlayingSnapshot? { entry.snapshot }
-    private var hasTrack: Bool { snapshot?.hasTrack == true }
     private var isPlaying: Bool { snapshot?.showsPlaying == true }
 
     var body: some View {
-        content
-            .widgetURL(URL(string: "prism://player"))
-            .containerBackground(for: .widget) {
-                CassetteWidgetBackground(snapshot: snapshot)
-            }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch family {
-        case .systemExtraLarge:
-            extraLarge
-        case .systemLarge:
-            large
-        case .systemMedium:
-            medium
-        default:
-            small
-        }
-    }
-
-    private func tape(width: CGFloat) -> some View {
-        WidgetCassetteTapeView(
-            snapshot: snapshot,
-            width: width,
-            isPlaying: isPlaying,
-            reduceMotion: reduceMotion
-        )
-    }
-
-    private func songLabel(titleFont: Font, artistFont: Font) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(hasTrack ? (snapshot?.title ?? "") : "Nothing playing")
-                .font(titleFont)
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(hasTrack ? (snapshot?.artist ?? "") : "Open Prism to start listening")
-                .font(artistFont)
-                .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-    }
-
-    // MARK: Layouts
-
-    private var small: some View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
             let pad: CGFloat = 10
-            let tapeWidth = min(w - pad * 2, (h - 46) * 1.5625)
-            VStack(spacing: 5) {
-                Spacer(minLength: 0)
-                tape(width: tapeWidth)
-                Spacer(minLength: 0)
-                HStack(spacing: 6) {
-                    if let snapshot, snapshot.hasTrack {
-                        WidgetProgressView(snapshot: snapshot, tint: .white.opacity(0.9))
-                            .frame(height: 4)
-                        VinylControlButton(
-                            command: "playPause",
-                            systemName: snapshot.showsPlaying ? "pause.fill" : "play.fill",
-                            size: 12,
-                            tint: .white,
-                            enabled: true
-                        )
-                    } else {
-                        Text("Open Prism to play")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .padding(.horizontal, pad)
-            .padding(.vertical, 8)
+            let tapeWidth = min(w - pad * 2, (h - pad * 2) * 1.5625)
+            WidgetCassetteTapeView(
+                snapshot: snapshot,
+                width: max(tapeWidth, 60),
+                isPlaying: isPlaying,
+                reduceMotion: reduceMotion
+            )
             .frame(width: w, height: h)
         }
-    }
-
-    private var medium: some View {
-        GeometryReader { proxy in
-            let w = proxy.size.width
-            let h = proxy.size.height
-            let pad: CGFloat = 10
-            let tapeWidth = min((h - 18) * 1.5625, (w - pad * 2) * 0.62)
-            HStack(alignment: .center, spacing: 10) {
-                tape(width: tapeWidth)
-                VStack(alignment: .leading, spacing: 4) {
-                    songLabel(titleFont: .subheadline.weight(.semibold), artistFont: .caption2)
-                    Spacer(minLength: 0)
-                    if let snapshot, snapshot.hasTrack {
-                        WidgetProgressWithTimes(snapshot: snapshot)
-                        HStack(spacing: 4) {
-                            Spacer(minLength: 0)
-                            VinylControlsRow(snapshot: snapshot, playSize: 14, sideSize: 10, spacing: 2)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, pad)
-            .padding(.vertical, 9)
-            .frame(width: w, height: h)
-        }
-    }
-
-    private var large: some View {
-        GeometryReader { proxy in
-            let w = proxy.size.width
-            let h = proxy.size.height
-            let pad: CGFloat = 12
-            let tapeWidth = min(w - pad * 2, (h * 0.64) * 1.5625)
-            VStack(spacing: 8) {
-                Spacer(minLength: 0)
-                tape(width: tapeWidth)
-                Spacer(minLength: 0)
-                if let snapshot, snapshot.hasTrack {
-                    WidgetProgressWithTimes(snapshot: snapshot)
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        VinylControlsRow(snapshot: snapshot, playSize: 22, sideSize: 15, spacing: 8)
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .padding(.horizontal, pad)
-            .padding(.vertical, 12)
-            .frame(width: w, height: h)
-        }
-    }
-
-    private var extraLarge: some View {
-        GeometryReader { proxy in
-            let w = proxy.size.width
-            let h = proxy.size.height
-            let tapeWidth = min((h - 28) * 1.5625, w * 0.62)
-            HStack(alignment: .center, spacing: 16) {
-                Spacer(minLength: 0)
-                tape(width: tapeWidth)
-                VStack(alignment: .leading, spacing: 8) {
-                    songLabel(titleFont: .title.weight(.bold), artistFont: .headline)
-                    Spacer(minLength: 0)
-                    if let snapshot, snapshot.hasTrack {
-                        WidgetProgressWithTimes(snapshot: snapshot)
-                        HStack(spacing: 8) {
-                            VinylControlsRow(snapshot: snapshot, playSize: 26, sideSize: 17, spacing: 10)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(width: w, height: h)
+        .widgetURL(URL(string: "prism://player"))
+        .containerBackground(for: .widget) {
+            CassetteWidgetBackground(snapshot: snapshot)
         }
     }
 }
