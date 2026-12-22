@@ -1167,14 +1167,12 @@ public enum InnerTubeParser {
         )
     }
 
-    /// Rows from YouTube Music's VIDEOS-filtered search, kept in YouTube's order.
+    /// Rows from YouTube Music's VIDEOS-filtered search, kept in YouTube's order. VIDEOS rows
+    /// put the channel first in their second column (no leading "Video" kind token).
     public static func parseVideoSearch(_ data: Data) throws -> [Track] {
         let root = try jsonObject(data)
         var songs: [Track] = []
-        var albums: [AlbumSummary] = []
-        var artists: [ArtistSummary] = []
-        var playlists: [PlaylistSummary] = []
-        var songMeta: [String: (isVideo: Bool, popularity: Int)] = [:]
+        let kindTokens: Set<String> = ["video", "song", "episode", "podcast", "album", "single", "artist", "playlist"]
         for section in searchSections(in: root) {
             let items: [[String: Any]]
             if let shelf = section["musicShelfRenderer"] as? [String: Any] {
@@ -1186,13 +1184,44 @@ public enum InnerTubeParser {
             }
             for item in items {
                 guard let renderer = item["musicResponsiveListItemRenderer"] as? [String: Any] else { continue }
-                classify(
-                    responsiveItem: renderer,
-                    songs: &songs,
-                    albums: &albums,
-                    artists: &artists,
-                    playlists: &playlists,
-                    songMeta: &songMeta
+                let flex = (renderer["flexColumns"] as? [[String: Any]] ?? []).compactMap {
+                    $0["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any]
+                }
+                guard let titleColumn = flex.first,
+                      let title = nonEmpty(text(of: titleColumn["text"])) else { continue }
+                var watchId = watchVideoId(renderer["navigationEndpoint"])
+                if watchId == nil {
+                    let titleRuns = (titleColumn["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+                    for run in titleRuns {
+                        if let id = watchVideoId(run["navigationEndpoint"]) {
+                            watchId = id
+                            break
+                        }
+                    }
+                }
+                guard let watchId = watchId else { continue }
+                var secondRuns = flex.count > 1 ? textRuns(of: flex[1]["text"]) : []
+                if let first = secondRuns.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   kindTokens.contains(first) {
+                    secondRuns.removeFirst()
+                }
+                let metadata = secondRuns
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { token in
+                        !token.isEmpty && token != "\u{2022}" && token != "\u{00B7}" && token != "-" && token != "|"
+                    }
+                let duration = durationSeconds(inRuns: secondRuns)
+                let artist = cleanedName(from: metadata)
+                songs.append(
+                    Track(
+                        videoId: watchId,
+                        title: title,
+                        artist: artist,
+                        album: nil,
+                        durationSeconds: duration,
+                        thumbnailURL: thumbnailURL(in: renderer),
+                        isVideo: true
+                    )
                 )
             }
         }
@@ -1213,7 +1242,8 @@ public enum InnerTubeParser {
                             if let other = (entry["counterpartRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any],
                                let otherId = other["videoId"] as? String,
                                !otherId.isEmpty,
-                               otherId != videoId {
+                               otherId != videoId,
+                               isVideoRenderer(other) {
                                 return otherId
                             }
                         }

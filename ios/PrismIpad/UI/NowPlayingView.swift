@@ -144,7 +144,9 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func skinContent(track: Track, size: CGSize, isPortrait: Bool) -> some View {
         if model.player.videoMode {
+            let darkVideoSkin = skin == .cassette || skin == .nothing || skin == .vinyl
             videoModeLayout(track: track, size: size, isPortrait: isPortrait)
+                .environment(\.colorScheme, darkVideoSkin ? .dark : colorScheme)
         } else {
             switch skin {
             case .apple:

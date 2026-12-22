@@ -840,8 +840,6 @@ final class PlaybackController {
         let generation = videoGeneration
         videoLoading = true
         errorMessage = nil
-        let seconds = player.currentTime().seconds
-        let resumeAt = seconds.isFinite && seconds > 0 ? seconds : currentTime
         videoTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -865,6 +863,8 @@ final class PlaybackController {
                 self.videoAvailable = true
                 self.videoUnavailable = false
                 self.currentVideoId = videoId
+                let seconds = self.player.currentTime().seconds
+                let resumeAt = seconds.isFinite && seconds > 0 ? seconds : self.currentTime
                 self.attachAndPlay(stream: stream, resumeAt: resumeAt, shouldPlay: self.isPlaying, isVideo: true)
                 self.updateNowPlayingInfo()
                 self.log.info("video mode on id=\(videoId, privacy: .public) hls=\(stream.mimeType.contains("mpegurl"), privacy: .public)")
@@ -933,7 +933,9 @@ final class PlaybackController {
                 let stream = try await resolver.resolveVideo(info)
                 guard currentTrack?.videoId == track.videoId, videoMode else { return }
                 videoLoading = true
-                attachAndPlay(stream: stream, resumeAt: resumeAt, shouldPlay: shouldPlay, isVideo: true)
+                let seconds = player.currentTime().seconds
+                let attachAt = seconds.isFinite && seconds > 0 ? seconds : resumeAt
+                attachAndPlay(stream: stream, resumeAt: attachAt, shouldPlay: shouldPlay || isPlaying, isVideo: true)
                 updateNowPlayingInfo()
                 return
             } catch {
@@ -1501,7 +1503,7 @@ final class PlaybackController {
 
     private func observeStatus(of item: AVPlayerItem, generation: Int) {
         itemStatusObservation?.invalidate()
-        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+        itemStatusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] item, _ in
             let status = item.status
             let nsError = item.error.map { $0 as NSError }
             let code = nsError?.code

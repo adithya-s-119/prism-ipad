@@ -6,7 +6,10 @@ import Foundation
 public enum MusicVideoMatcher {
     public static func pick(song: Track, videos: [Track]) -> String? {
         let title = norm(song.title)
-        let artists = splitArtists(song.artist).map(norm).filter { !$0.isEmpty }
+        var artistSet = Set(splitArtists(song.artist).map(norm).filter { !$0.isEmpty })
+        let combinedArtist = norm(song.artist)
+        if !combinedArtist.isEmpty { artistSet.insert(combinedArtist) }
+        let artists = Array(artistSet)
         guard !title.isEmpty, !artists.isEmpty else { return nil }
         let songWords = song.title.lowercased()
         let source = sourceWords(in: song.title)
@@ -104,9 +107,7 @@ public enum MusicVideoMatcher {
     private static func ownChannel(video: Track, artists: [String]) -> Bool {
         let channel = officialChannel(video.artist)
         guard !channel.isEmpty else { return false }
-        return artists.contains { artist in
-            artist == channel || artist.contains(channel) || channel.contains(artist)
-        }
+        return artists.contains(channel)
     }
 
     private static func byLabel(video: Track, artists: [String]) -> Bool {
@@ -156,10 +157,11 @@ public enum MusicVideoMatcher {
         let matches = bracketRegex.matches(in: lowered, range: NSRange(location: 0, length: ns.length))
         var result = Set<String>()
         for match in matches {
-            let range = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
-            guard range.location != NSNotFound else { continue }
+            let range = match.range
+            guard range.location != NSNotFound, range.length >= 2 else { continue }
             let content = ns.substring(with: range)
-            for token in content.components(separatedBy: CharacterSet.alphanumerics.inverted) {
+            let inner = String(content.dropFirst().dropLast())
+            for token in inner.components(separatedBy: CharacterSet.alphanumerics.inverted) {
                 if token.count > 2 && !genericWords.contains(token) {
                     result.insert(token)
                 }

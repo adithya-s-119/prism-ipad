@@ -103,4 +103,59 @@ final class MusicVideoMatcherTests: XCTestCase {
         let info = try InnerTubeParser.parsePlayer(data)
         XCTAssertEqual(info.hlsManifestURL?.absoluteString, "https://example.com/video/index.m3u8")
     }
+
+    func testParseVideoSearchReadsChannelAndDuration() throws {
+        let payload: [String: Any] = [
+            "contents": [
+                "sectionListRenderer": [
+                    "contents": [
+                        [
+                            "musicShelfRenderer": [
+                                "contents": [
+                                    [
+                                        "musicResponsiveListItemRenderer": [
+                                            "flexColumns": [
+                                                [
+                                                    "musicResponsiveListItemFlexColumnRenderer": [
+                                                        "text": [
+                                                            "runs": [
+                                                                [
+                                                                    "text": "Queen-Bohemian Rhapsody(official music video)",
+                                                                    "navigationEndpoint": ["watchEndpoint": ["videoId": "vid1"]]
+                                                                ]
+                                                            ]
+                                                        ]
+                                                    ]
+                                                ],
+                                                [
+                                                    "musicResponsiveListItemFlexColumnRenderer": [
+                                                        "text": [
+                                                            "runs": [
+                                                                ["text": "Queen Music videos"],
+                                                                ["text": " ? "],
+                                                                ["text": "25K views"],
+                                                                ["text": " ? "],
+                                                                ["text": "6:03"]
+                                                            ]
+                                                        ]
+                                                    ]
+                                                ]
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let tracks = try InnerTubeParser.parseVideoSearch(data)
+        XCTAssertEqual(tracks.count, 1)
+        XCTAssertEqual(tracks.first?.videoId, "vid1")
+        XCTAssertEqual(tracks.first?.artist, "Queen Music videos")
+        XCTAssertEqual(tracks.first?.durationSeconds, 363)
+        XCTAssertEqual(tracks.first?.isVideo, true)
+    }
 }
