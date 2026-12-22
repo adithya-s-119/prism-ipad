@@ -119,19 +119,7 @@ struct WidgetCassetteTapeView: View {
     }
 
     private func shell(u: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.20, green: 0.20, blue: 0.22),
-                        Color(red: 0.145, green: 0.145, blue: 0.165),
-                        Color(red: 0.115, green: 0.115, blue: 0.135)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .frame(width: width, height: height)
+        CassetteShellBase(u: u, width: width, height: height)
             .overlay(
                 RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
                     .stroke(Color.white.opacity(0.12), lineWidth: max(0.6 * u, 0.5))
@@ -141,7 +129,7 @@ struct WidgetCassetteTapeView: View {
                     .stroke(Color.black.opacity(0.45), lineWidth: max(0.5 * u, 0.4))
                     .padding(max(0.5 * u, 0.4))
             )
-            .shadow(color: .black.opacity(0.6), radius: max(6 * u, 4), x: 0, y: max(4 * u, 2))
+            .shadow(color: Color.black.opacity(0.6), radius: max(6 * u, 4), x: 0, y: max(4 * u, 2))
     }
 
     private func label(
@@ -155,40 +143,14 @@ struct WidgetCassetteTapeView: View {
     ) -> some View {
         let labelWidth: CGFloat = 90 * u
         let labelHeight: CGFloat = 41 * u
-        let bandHeight: CGFloat = 28 * u
         return ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
                 .fill(Color(red: 241.0 / 255.0, green: 233.0 / 255.0, blue: 214.0 / 255.0))
                 .frame(width: labelWidth, height: labelHeight)
-            Text("A")
-                .font(.system(size: sideSize, weight: .heavy))
-                .foregroundStyle(Color(red: 236.0 / 255.0, green: 108.0 / 255.0, blue: 44.0 / 255.0))
-                .offset(x: 2.4 * u, y: max(0.8 * u, 0.5))
-            Text(title)
-                .font(.system(size: titleSize, weight: .semibold, design: .serif))
-                .italic()
-                .foregroundStyle(Color(red: 38.0 / 255.0, green: 32.0 / 255.0, blue: 44.0 / 255.0))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .frame(width: 76 * u, alignment: .leading)
-                .offset(x: 9.4 * u, y: max(1.1 * u, 0.6))
-            Text(artist)
-                .font(.system(size: artistSize, weight: .medium, design: .serif))
-                .foregroundStyle(Color(red: 38.0 / 255.0, green: 32.0 / 255.0, blue: 44.0 / 255.0).opacity(0.72))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(width: 78 * u, alignment: .leading)
-                .offset(x: 9.4 * u, y: 7.6 * u)
-            artworkBand(u: u, width: labelWidth, height: bandHeight)
+            labelWriting(u: u, title: title, artist: artist, titleSize: titleSize, artistSize: artistSize, sideSize: sideSize)
+            artworkBand(u: u, width: labelWidth, height: 28 * u)
                 .offset(y: 13 * u)
-            HStack(spacing: 0) {
-                mark("PRISM", size: markSize, u: u)
-                Spacer(minLength: 0)
-                mark("C60", size: markSize, u: u)
-            }
-            .padding(.horizontal, 2 * u)
-            .padding(.bottom, max(1.4 * u, 1))
-            .frame(width: labelWidth, height: labelHeight, alignment: .bottom)
+            labelMarks(u: u, size: markSize, labelWidth: labelWidth, labelHeight: labelHeight)
         }
         .frame(width: labelWidth, height: labelHeight, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous))
@@ -196,8 +158,51 @@ struct WidgetCassetteTapeView: View {
             RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
                 .stroke(Color.black.opacity(0.25), lineWidth: max(0.3 * u, 0.4))
         )
-        .shadow(color: .black.opacity(0.35), radius: max(1.2 * u, 1), x: 0, y: max(0.6 * u, 0.5))
+        .shadow(color: Color.black.opacity(0.35), radius: max(1.2 * u, 1), x: 0, y: max(0.6 * u, 0.5))
         .offset(x: 5 * u, y: 4 * u)
+    }
+
+    private func labelWriting(
+        u: CGFloat,
+        title: String,
+        artist: String,
+        titleSize: CGFloat,
+        artistSize: CGFloat,
+        sideSize: CGFloat
+    ) -> some View {
+        let ink = Color(red: 38.0 / 255.0, green: 32.0 / 255.0, blue: 44.0 / 255.0)
+        return ZStack(alignment: .topLeading) {
+            Text("A")
+                .font(.system(size: sideSize, weight: .heavy))
+                .foregroundStyle(Color(red: 236.0 / 255.0, green: 108.0 / 255.0, blue: 44.0 / 255.0))
+                .offset(x: 2.4 * u, y: max(0.8 * u, 0.5))
+            Text(title)
+                .font(.system(size: titleSize, weight: .semibold, design: .serif))
+                .italic()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: 76 * u, alignment: .leading)
+                .offset(x: 9.4 * u, y: max(1.1 * u, 0.6))
+            Text(artist)
+                .font(.system(size: artistSize, weight: .medium, design: .serif))
+                .foregroundStyle(ink.opacity(0.72))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(width: 78 * u, alignment: .leading)
+                .offset(x: 9.4 * u, y: 7.6 * u)
+        }
+    }
+
+    private func labelMarks(u: CGFloat, size: CGFloat, labelWidth: CGFloat, labelHeight: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            mark("PRISM", size: size, u: u)
+            Spacer(minLength: 0)
+            mark("C60", size: size, u: u)
+        }
+        .padding(.horizontal, 2 * u)
+        .padding(.bottom, max(1.4 * u, 1))
+        .frame(width: labelWidth, height: labelHeight, alignment: .bottom)
     }
 
     @ViewBuilder
@@ -307,6 +312,28 @@ struct WidgetCassetteTapeView: View {
     }
 }
 
+private struct CassetteShellBase: View {
+    let u: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.20, green: 0.20, blue: 0.22),
+                        Color(red: 0.145, green: 0.145, blue: 0.165),
+                        Color(red: 0.115, green: 0.115, blue: 0.135)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .frame(width: width, height: height)
+    }
+}
+
 // MARK: - Reel window
 
 struct WidgetCassetteReelWindow: View {
@@ -325,42 +352,13 @@ struct WidgetCassetteReelWindow: View {
         let spread: CGFloat = fullSq - hubSq
         let leftRadius: CGFloat = sqrt(hubSq + spread * CGFloat(1 - p))
         let rightRadius: CGFloat = sqrt(hubSq + spread * CGFloat(p))
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 1.6 * u, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.14, green: 0.12, blue: 0.11), Color(red: 0.07, green: 0.06, blue: 0.055)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 54 * u, height: 18 * u)
-            Circle()
-                .fill(packGradient(u: u))
-                .frame(width: leftRadius * 2, height: leftRadius * 2)
-                .position(x: 9 * u, y: 9 * u)
-            Circle()
-                .fill(packGradient(u: u))
-                .frame(width: rightRadius * 2, height: rightRadius * 2)
-                .position(x: 45 * u, y: 9 * u)
-            hub(size: hubSize)
-                .frame(width: hubSize, height: hubSize)
-                .prismVinylSpin(active: isPlaying && !reduceMotion, period: 2.2)
-                .position(x: 9 * u, y: 9 * u)
-            hub(size: hubSize)
-                .frame(width: hubSize, height: hubSize)
-                .prismVinylSpin(active: isPlaying && !reduceMotion, period: 2.6)
-                .position(x: 45 * u, y: 9 * u)
-            RoundedRectangle(cornerRadius: 1.6 * u, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.10), Color.clear, Color.black.opacity(0.18)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 54 * u, height: 18 * u)
-                .allowsHitTesting(false)
+        return ZStack(alignment: .topLeading) {
+            windowBackground
+            pack(radius: leftRadius, x: 9 * u, y: 9 * u)
+            pack(radius: rightRadius, x: 45 * u, y: 9 * u)
+            spinningHub(size: hubSize, period: 2.2, x: 9 * u, y: 9 * u)
+            spinningHub(size: hubSize, period: 2.6, x: 45 * u, y: 9 * u)
+            windowGlass
         }
         .frame(width: 54 * u, height: 18 * u)
         .clipShape(RoundedRectangle(cornerRadius: 1.6 * u, style: .continuous))
@@ -368,6 +366,45 @@ struct WidgetCassetteReelWindow: View {
             RoundedRectangle(cornerRadius: 1.6 * u, style: .continuous)
                 .stroke(Color.black.opacity(0.65), lineWidth: max(0.8 * u, 0.6))
         )
+    }
+
+    private var windowBackground: some View {
+        RoundedRectangle(cornerRadius: 1.6 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color(red: 0.14, green: 0.12, blue: 0.11), Color(red: 0.07, green: 0.06, blue: 0.055)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .frame(width: 54 * u, height: 18 * u)
+    }
+
+    private var windowGlass: some View {
+        RoundedRectangle(cornerRadius: 1.6 * u, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.10), Color.clear, Color.black.opacity(0.18)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .frame(width: 54 * u, height: 18 * u)
+            .allowsHitTesting(false)
+    }
+
+    private func pack(radius: CGFloat, x: CGFloat, y: CGFloat) -> some View {
+        Circle()
+            .fill(packGradient(u: u))
+            .frame(width: radius * 2, height: radius * 2)
+            .position(x: x, y: y)
+    }
+
+    private func spinningHub(size: CGFloat, period: TimeInterval, x: CGFloat, y: CGFloat) -> some View {
+        hub(size: size)
+            .frame(width: size, height: size)
+            .prismVinylSpin(active: isPlaying && !reduceMotion, period: period)
+            .position(x: x, y: y)
     }
 
     private func packGradient(u: CGFloat) -> RadialGradient {
