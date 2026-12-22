@@ -32,6 +32,14 @@ final class PlaybackController {
     var karaokeVocalLevel: Double = 0.15
     /// Status of the Spleeter ML vocal separation for the current song, shown in Settings.
     private(set) var karaokeStemStatus: String?
+    /// True while the music video is playing instead of the song's audio track.
+    private(set) var videoMode = false
+    /// True while the music video is being looked up or resolved.
+    private(set) var videoLoading = false
+    /// True when the current track's music video has been found (or the track is a video).
+    private(set) var videoAvailable = false
+    /// True when a lookup finished and found no music video for the current track.
+    private(set) var videoUnavailable = false
     @ObservationIgnored var onTrackStarted: ((Track) -> Void)?
     /// Called whenever playback metadata changes (track, play/pause, seek, duration, ...) so the
     /// home-screen widget can refresh its snapshot.
@@ -68,6 +76,14 @@ final class PlaybackController {
     @ObservationIgnored private var karaokeTap: MTAudioProcessingTap?
     @ObservationIgnored private var karaokeAudioMix: AVMutableAudioMix?
     @ObservationIgnored private var currentStream: ResolvedStream?
+    @ObservationIgnored private var videoModeWanted = false
+    @ObservationIgnored private var currentVideoId: String?
+    @ObservationIgnored private var videoIdCache: [String: String] = [:]
+    @ObservationIgnored private var noVideoIds: Set<String> = []
+    @ObservationIgnored private var videoLookupTask: Task<Void, Never>?
+    @ObservationIgnored private var videoTask: Task<Void, Never>?
+    @ObservationIgnored private var videoGeneration = 0
+    @ObservationIgnored private var audioDurationBeforeVideo: TimeInterval = 0
     @ObservationIgnored private var karaokeStemTask: Task<Void, Never>?
     @ObservationIgnored private var karaokeStemTrackId: String?
     @ObservationIgnored private var loadedVocalStem: MappedVocalStem?
@@ -106,6 +122,9 @@ final class PlaybackController {
 
     /// True only while audio is actually advancing (not waiting for data), so the widget's live
     /// timer pauses while buffering instead of running ahead.
+    /// The AVPlayer rendering audio or the music video (the video surface shares it).
+    var avPlayer: AVPlayer { player }
+
     var isActivelyPlaying: Bool {
         isPlaying && player.timeControlStatus == .playing
     }
@@ -297,6 +316,11 @@ final class PlaybackController {
         guard let track = currentTrack else { return }
         let item = player.currentItem
         if item == nil || item?.status == .failed || errorMessage != nil {
+            if videoMode, let videoId = currentVideoId {
+                errorMessage = nil
+                beginVideoSwitch(trackId: track.videoId, videoId: videoId)
+                return
+            }
             log.info("play pressed with no usable item; re-resolving video=\(track.videoId, privacy: .public)")
             errorMessage = nil
             isLoading = true
@@ -497,6 +521,17 @@ final class PlaybackController {
         expectedDuration = TimeInterval(track.durationSeconds ?? 0)
         duration = expectedDuration
         retryCount = 0
+        videoTask?.cancel()
+        videoTask = nil
+        videoGeneration &+= 1
+        videoLookupTask?.cancel()
+        videoLookupTask = nil
+        videoMode = false
+        videoLoading = false
+        videoAvailable = false
+        videoUnavailable = false
+        currentVideoId = nil
+        audioDurationBeforeVideo = 0
         manualLyricsTrackId = nil
         lyricsLoadedTrackId = nil
         lyricsTaskTrackId = nil
@@ -518,6 +553,9 @@ final class PlaybackController {
         updateNowPlayingInfo()
         loadLyricsIfNeeded(for: track)
         await resolveAndPlay(track: track, resumeAt: nil)
+        if currentTrack?.videoId == track.videoId {
+            prefetchVideoId(for: track)
+        }
     }
 
     private func resolveAndPlay(track: Track, resumeAt: TimeInterval?) async {
@@ -580,16 +618,29 @@ final class PlaybackController {
         }
     }
 
-    private func attachAndPlay(stream: ResolvedStream, resumeAt: TimeInterval?) {
+    private func attachAndPlay(
+        stream: ResolvedStream,
+        resumeAt: TimeInterval?,
+        shouldPlay: Bool = true,
+        isVideo: Bool = false
+    ) {
         itemGeneration &+= 1
         let generation = itemGeneration
         cancelStallWatchdog()
         let item = makePlayerItem(for: stream, generation: generation)
-        log.info("attach gen=\(generation, privacy: .public) host=\(stream.url.host ?? "-", privacy: .public) via=resourceLoader resumeAt=\(resumeAt ?? 0, privacy: .public)")
+        log.info("attach gen=\(generation, privacy: .public) host=\(stream.url.host ?? "-", privacy: .public) video=\(isVideo, privacy: .public) resumeAt=\(resumeAt ?? 0, privacy: .public)")
         observeStatus(of: item, generation: generation)
         player.replaceCurrentItem(with: item)
-        currentStream = stream
-        if karaokeEnabled {
+        if !isVideo {
+            currentStream = stream
+        }
+        if isVideo {
+            // Karaoke removes the song's vocals; a music video carries its own sound (Prism leaves it alone).
+            karaokeTap = nil
+            karaokeProcessor = nil
+            karaokeAudioMix = nil
+            cancelKaraokeStem()
+        } else if karaokeEnabled {
             installKaraokeTap(on: item)
             prepareKaraokeStem(for: currentTrack, stream: stream)
         } else {
@@ -601,22 +652,33 @@ final class PlaybackController {
         errorMessage = nil
         activateAudioSession()
         if let resumeAt, resumeAt > 0 {
+            let target = expectedDuration > 0 ? min(resumeAt, expectedDuration) : resumeAt
             player.seek(
-                to: CMTime(seconds: resumeAt, preferredTimescale: 600),
+                to: CMTime(seconds: target, preferredTimescale: 600),
                 toleranceBefore: .zero,
                 toleranceAfter: .zero
             )
-            currentTime = resumeAt
+            currentTime = target
         }
-        player.play()
-        isPlaying = true
-        log.info("play requested gen=\(generation, privacy: .public)")
+        if shouldPlay {
+            player.play()
+            isPlaying = true
+        } else {
+            player.pause()
+            isPlaying = false
+        }
+        log.info("play requested gen=\(generation, privacy: .public) shouldPlay=\(shouldPlay, privacy: .public)")
     }
 
     /// Builds an AVPlayerItem whose media requests are served by `StreamResourceLoader`
     /// (explicit finite byte ranges over TCP+TLS HTTP/1.1) instead of AVPlayer's own HTTP stack.
     /// If a range is refused mid-stream, the loader reports it so the track re-resolves a fresh URL.
     private func makePlayerItem(for stream: ResolvedStream, generation: Int) -> AVPlayerItem {
+        if stream.mimeType.lowercased().contains("mpegurl") || stream.url.pathExtension.lowercased() == "m3u8" {
+            // HLS is played by AVPlayer's own stack (video + audio renditions), not the byte-range proxy.
+            resourceLoader = nil
+            return AVPlayerItem(url: stream.url)
+        }
         guard let proxyURL = StreamResourceLoader.proxyURL(for: stream.url) else {
             resourceLoader = nil
             return AVPlayerItem(url: stream.url)
@@ -638,6 +700,246 @@ final class PlaybackController {
         return AVPlayerItem(asset: asset)
     }
 
+    // MARK: - Video mode (music video)
+
+    /// Switches the current track between its audio stream and its music video. Turning it on
+    /// keeps the current position and play/pause state; turning it off returns to the song.
+    func setVideoMode(_ enabled: Bool) {
+        if enabled {
+            guard !videoMode, !videoLoading else { return }
+            guard let track = currentTrack else { return }
+            videoModeWanted = true
+            errorMessage = nil
+            let trackId = track.videoId
+            if let videoId = currentVideoId ?? videoIdCache[trackId] {
+                videoAvailable = true
+                beginVideoSwitch(trackId: trackId, videoId: videoId)
+            } else if noVideoIds.contains(trackId) {
+                videoModeWanted = false
+                videoUnavailable = true
+                errorMessage = "No music video for this song"
+            } else {
+                videoLoading = true
+                videoLookupTask?.cancel()
+                videoLookupTask = Task { [weak self] in
+                    guard let self else { return }
+                    do {
+                        let found = try await self.client.findMusicVideo(for: track)
+                        guard !Task.isCancelled, self.currentTrack?.videoId == trackId, self.videoModeWanted else {
+                            if self.currentTrack?.videoId == trackId { self.videoLoading = false }
+                            return
+                        }
+                        guard let found else {
+                            self.videoLoading = false
+                            self.videoModeWanted = false
+                            self.videoUnavailable = true
+                            self.noVideoIds.insert(trackId)
+                            self.errorMessage = "No music video for this song"
+                            return
+                        }
+                        self.videoIdCache[trackId] = found
+                        self.currentVideoId = found
+                        self.videoAvailable = true
+                        self.videoUnavailable = false
+                        self.beginVideoSwitch(trackId: trackId, videoId: found)
+                    } catch {
+                        guard !Task.isCancelled, self.currentTrack?.videoId == trackId else { return }
+                        self.videoLoading = false
+                        self.videoModeWanted = false
+                        self.errorMessage = "Couldn't find the music video: \(error.localizedDescription)"
+                    }
+                }
+            }
+        } else {
+            videoModeWanted = false
+            videoTask?.cancel()
+            videoTask = nil
+            videoLookupTask?.cancel()
+            videoLookupTask = nil
+            if videoMode || videoLoading {
+                videoLoading = false
+                Task { [weak self] in await self?.exitVideoMode() }
+            }
+        }
+    }
+
+    /// Looks up the current track's music video in the background so the Video button is ready.
+    private func prefetchVideoId(for track: Track) {
+        let trackId = track.videoId
+        if let cached = videoIdCache[trackId] {
+            currentVideoId = cached
+            videoAvailable = true
+            videoUnavailable = false
+            if videoModeWanted && !videoMode && !videoLoading {
+                beginVideoSwitch(trackId: trackId, videoId: cached)
+            }
+            return
+        }
+        if noVideoIds.contains(trackId) {
+            videoAvailable = false
+            videoUnavailable = true
+            if videoModeWanted { videoModeWanted = false }
+            return
+        }
+        videoLookupTask?.cancel()
+        videoLookupTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let found = try await self.client.findMusicVideo(for: track)
+                guard !Task.isCancelled, self.currentTrack?.videoId == trackId else { return }
+                if let found {
+                    self.videoIdCache[trackId] = found
+                    self.currentVideoId = found
+                    self.videoAvailable = true
+                    self.videoUnavailable = false
+                    if self.videoModeWanted && !self.videoMode && !self.videoLoading {
+                        self.beginVideoSwitch(trackId: trackId, videoId: found)
+                    }
+                } else {
+                    self.noVideoIds.insert(trackId)
+                    self.videoAvailable = false
+                    self.videoUnavailable = true
+                    if self.videoModeWanted {
+                        self.videoModeWanted = false
+                        self.errorMessage = "No music video for this song"
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, self.currentTrack?.videoId == trackId else { return }
+                self.log.error("video lookup failed track=\(trackId, privacy: .public) error=\(Self.errorSummary(error), privacy: .public)")
+            }
+        }
+    }
+
+    private func beginVideoSwitch(trackId: String, videoId: String) {
+        videoTask?.cancel()
+        videoGeneration &+= 1
+        let generation = videoGeneration
+        videoLoading = true
+        errorMessage = nil
+        let seconds = player.currentTime().seconds
+        let resumeAt = seconds.isFinite && seconds > 0 ? seconds : currentTime
+        videoTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await self.client.player(videoId: videoId)
+                guard !Task.isCancelled, self.videoGeneration == generation, self.currentTrack?.videoId == trackId, self.videoModeWanted else {
+                    if self.videoGeneration == generation, self.currentTrack?.videoId == trackId { self.videoLoading = false }
+                    return
+                }
+                let stream = try await self.resolver.resolveVideo(info)
+                guard !Task.isCancelled, self.videoGeneration == generation, self.currentTrack?.videoId == trackId, self.videoModeWanted else {
+                    if self.videoGeneration == generation, self.currentTrack?.videoId == trackId { self.videoLoading = false }
+                    return
+                }
+                self.audioDurationBeforeVideo = self.duration > 0 ? self.duration : self.expectedDuration
+                if let duration = info.durationSeconds, duration > 0 {
+                    self.expectedDuration = TimeInterval(duration)
+                    self.duration = self.expectedDuration
+                }
+                self.videoMode = true
+                self.videoLoading = true
+                self.videoAvailable = true
+                self.videoUnavailable = false
+                self.currentVideoId = videoId
+                self.attachAndPlay(stream: stream, resumeAt: resumeAt, shouldPlay: self.isPlaying, isVideo: true)
+                self.updateNowPlayingInfo()
+                self.log.info("video mode on id=\(videoId, privacy: .public) hls=\(stream.mimeType.contains("mpegurl"), privacy: .public)")
+            } catch is CancellationError {
+                if self.videoGeneration == generation, self.currentTrack?.videoId == trackId { self.videoLoading = false }
+            } catch {
+                guard self.videoGeneration == generation, self.currentTrack?.videoId == trackId else { return }
+                self.videoLoading = false
+                self.videoMode = false
+                self.videoModeWanted = false
+                self.errorMessage = "Couldn't play the music video: \(error.localizedDescription)"
+                self.log.error("video resolve failed id=\(videoId, privacy: .public) error=\(Self.errorSummary(error), privacy: .public)")
+            }
+        }
+    }
+
+    private func exitVideoMode() async {
+        guard let track = currentTrack else {
+            videoMode = false
+            videoLoading = false
+            return
+        }
+        let wasVideo = videoMode
+        let seconds = player.currentTime().seconds
+        let resumeAt = seconds.isFinite && seconds > 0 ? seconds : currentTime
+        let shouldPlay = isPlaying
+        videoMode = false
+        videoLoading = false
+        videoGeneration &+= 1
+        videoTask?.cancel()
+        videoTask = nil
+        guard wasVideo else { return }
+        let audioHint = audioDurationBeforeVideo > 0 ? audioDurationBeforeVideo : TimeInterval(track.durationSeconds ?? 0)
+        if audioHint > 0 {
+            expectedDuration = audioHint
+            duration = audioHint
+        }
+        if let audioStream = currentStream {
+            attachAndPlay(stream: audioStream, resumeAt: resumeAt, shouldPlay: shouldPlay, isVideo: false)
+            updateNowPlayingInfo()
+            return
+        }
+        isLoading = true
+        await resolveAndPlay(track: track, resumeAt: resumeAt)
+    }
+
+    private func handleVideoFailure(
+        track: Track,
+        videoId: String,
+        error: Error?,
+        code: Int?,
+        generation: Int?
+    ) async {
+        let resumeAt = currentTime
+        let shouldPlay = isPlaying
+        if retryCount < 2 {
+            retryCount += 1
+            if code == 403 || error == nil {
+                prefetchTask?.cancel()
+                prefetchTask = nil
+                prefetchedStream = nil
+                await client.refreshPlaybackIdentity()
+            }
+            do {
+                let info = try await client.player(videoId: videoId)
+                let stream = try await resolver.resolveVideo(info)
+                guard currentTrack?.videoId == track.videoId, videoMode else { return }
+                videoLoading = true
+                attachAndPlay(stream: stream, resumeAt: resumeAt, shouldPlay: shouldPlay, isVideo: true)
+                updateNowPlayingInfo()
+                return
+            } catch {
+                log.error("video retry failed id=\(videoId, privacy: .public) error=\(Self.errorSummary(error), privacy: .public)")
+            }
+        }
+        log.info("video failed; falling back to audio track=\(track.videoId, privacy: .public)")
+        videoMode = false
+        videoModeWanted = false
+        videoLoading = false
+        videoGeneration &+= 1
+        videoTask?.cancel()
+        videoTask = nil
+        let audioHint = audioDurationBeforeVideo > 0 ? audioDurationBeforeVideo : TimeInterval(track.durationSeconds ?? 0)
+        if audioHint > 0 {
+            expectedDuration = audioHint
+            duration = audioHint
+        }
+        if let audioStream = currentStream {
+            attachAndPlay(stream: audioStream, resumeAt: resumeAt, shouldPlay: shouldPlay, isVideo: false)
+            errorMessage = "Music video didn't load; playing the song."
+            updateNowPlayingInfo()
+            return
+        }
+        await resolveAndPlay(track: track, resumeAt: resumeAt)
+        errorMessage = "Music video didn't load; playing the song."
+        updateNowPlayingInfo()
+    }
+
     // MARK: - Karaoke (lower vocals)
 
     private var karaokeReduction: Float {
@@ -649,12 +951,16 @@ final class PlaybackController {
         karaokeEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: "karaokeEnabled")
         if enabled {
-            if let item = player.currentItem, karaokeTap == nil {
+            if videoMode {
+                // Applies to the song's audio; when switching back from video the tap is installed fresh.
+            } else if let item = player.currentItem, karaokeTap == nil {
                 installKaraokeTap(on: item)
             } else {
                 karaokeProcessor?.setReduction(karaokeReduction)
             }
-            prepareKaraokeStem(for: currentTrack, stream: currentStream)
+            if !videoMode {
+                prepareKaraokeStem(for: currentTrack, stream: currentStream)
+            }
         } else {
             karaokeProcessor?.setReduction(0)
             cancelKaraokeStem()
@@ -671,7 +977,7 @@ final class PlaybackController {
     /// ready, the tap's quick centre-channel reduction keeps karaoke working; once ready, the
     /// ML vocal stem is subtracted instead.
     private func prepareKaraokeStem(for track: Track?, stream: ResolvedStream?) {
-        guard karaokeEnabled, let track, let stream else {
+        guard karaokeEnabled, !videoMode, let track, let stream else {
             cancelKaraokeStem()
             return
         }
@@ -692,13 +998,13 @@ final class PlaybackController {
             return
         }
         karaokeStemTrackId = videoId
-        karaokeStemStatus = "Preparing ML vocals? 0%"
+        karaokeStemStatus = "Preparing ML vocals... 0%"
         karaokeStemTask = Task { [weak self] in
             let result = await KaraokeStemSeparator.separate(stream: stream, videoId: videoId) { [weak self] progress in
                 let percent = Int((progress * 100).rounded())
                 Task { @MainActor in
                     guard let self, self.karaokeStemTrackId == videoId else { return }
-                    self.karaokeStemStatus = "Preparing ML vocals? \(percent)%"
+                    self.karaokeStemStatus = "Preparing ML vocals... \(percent)%"
                 }
             }
             guard !Task.isCancelled, let self else { return }
@@ -925,6 +1231,10 @@ final class PlaybackController {
             isForbidden = true
         } else {
             isForbidden = false
+        }
+        if videoMode, let videoId = currentVideoId {
+            await handleVideoFailure(track: track, videoId: videoId, error: error, code: code, generation: generation)
+            return
         }
         let isTransientRecoverable: Bool
         if let error {
@@ -1193,6 +1503,7 @@ final class PlaybackController {
                 guard generation == self.itemGeneration else { return }
                 self.log.info("item status=\(statusText, privacy: .public) gen=\(generation, privacy: .public) error=\(summary, privacy: .public)")
                 if status == .readyToPlay {
+                    if self.videoMode { self.videoLoading = false }
                     let itemDuration = item.duration.seconds
                     let container = self.resourceLoader?.parsedDuration ?? -1
                     self.log.info("duration item=\(itemDuration.isFinite ? itemDuration : -1, privacy: .public) container=\(container, privacy: .public) expected=\(self.expectedDuration, privacy: .public)")

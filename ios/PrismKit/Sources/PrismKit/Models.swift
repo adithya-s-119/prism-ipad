@@ -8,6 +8,8 @@ public struct Track: Identifiable, Hashable, Codable, Sendable {
     public let album: String?
     public let durationSeconds: Int?
     public let thumbnailURL: URL?
+    /// True when the row is a music video (YouTube Music's VIDEOS results, or a video row in a list).
+    public let isVideo: Bool?
 
     public init(
         videoId: String,
@@ -15,7 +17,8 @@ public struct Track: Identifiable, Hashable, Codable, Sendable {
         artist: String,
         album: String? = nil,
         durationSeconds: Int? = nil,
-        thumbnailURL: URL? = nil
+        thumbnailURL: URL? = nil,
+        isVideo: Bool? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -23,6 +26,7 @@ public struct Track: Identifiable, Hashable, Codable, Sendable {
         self.album = album
         self.durationSeconds = durationSeconds
         self.thumbnailURL = thumbnailURL
+        self.isVideo = isVideo
     }
 }
 
@@ -246,6 +250,8 @@ public struct PlayerInfo: Sendable {
     public let durationSeconds: Int?
     public let formats: [RawStreamFormat]
     public let playerJSURL: URL?
+    /// HLS manifest for the music video (VISIONOS returns video+audio as HLS), when available.
+    public let hlsManifestURL: URL?
 
     public init(
         videoId: String,
@@ -253,7 +259,8 @@ public struct PlayerInfo: Sendable {
         artist: String,
         durationSeconds: Int?,
         formats: [RawStreamFormat],
-        playerJSURL: URL?
+        playerJSURL: URL?,
+        hlsManifestURL: URL? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -261,6 +268,7 @@ public struct PlayerInfo: Sendable {
         self.durationSeconds = durationSeconds
         self.formats = formats
         self.playerJSURL = playerJSURL
+        self.hlsManifestURL = hlsManifestURL
     }
 }
 

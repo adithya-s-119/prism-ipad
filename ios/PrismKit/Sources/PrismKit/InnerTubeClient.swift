@@ -419,6 +419,51 @@ public actor InnerTubeClient {
         throw lastError
     }
 
+    // MARK: - Music videos
+
+    /// Finds the official music video for a track: the track itself when it is already a video,
+    /// YouTube Music's own song/video pairing when signed in, otherwise a VIDEOS search matched
+    /// with Prism's MusicVideoMatcher. Returns nil when there is no music video.
+    public func findMusicVideo(for track: Track) async throws -> String? {
+        if track.isVideo == true { return track.videoId }
+        if let cookie = cookie(), !cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let body: [String: Any] = [
+                "videoId": track.videoId,
+                "isAudioOnly": true,
+                "enablePersistentPlaylistPanel": true,
+                "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+            ]
+            if let data = try? await post(endpoint: "next", body: body, client: Self.webClient, sendAuth: true),
+               let counterpart = InnerTubeParser.counterpartVideoId(data, videoId: track.videoId) {
+                return counterpart
+            }
+        }
+        let parts = [track.title, track.artist]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let query = parts.joined(separator: " ")
+        guard !query.isEmpty else { return nil }
+        let first = try await searchVideos(query: query)
+        if let picked = MusicVideoMatcher.pick(song: track, videos: first) {
+            return picked
+        }
+        let more = try await searchVideos(query: query + " official video")
+        return MusicVideoMatcher.pick(song: track, videos: first + more)
+    }
+
+    private func searchVideos(query: String) async throws -> [Track] {
+        let data = try await post(
+            endpoint: "search",
+            body: [
+                "query": query,
+                "params": "EgWKAQIQAWoMEA4QChADEAQQCRAF"
+            ],
+            client: Self.webClient,
+            sendAuth: false
+        )
+        return try InnerTubeParser.parseVideoSearch(data)
+    }
+
     /// Fetches `visitorData` ahead of the first playback request so the first Play doesn't
     /// have to wait for it.
     public func warmUp() async {

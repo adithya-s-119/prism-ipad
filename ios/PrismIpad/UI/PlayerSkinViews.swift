@@ -560,6 +560,18 @@ struct CassettePlayerView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(model.player.karaokeEnabled ? "Turn karaoke off" : "Karaoke (lower vocals)")
             Button {
+                model.player.setVideoMode(!model.player.videoMode)
+            } label: {
+                Image(systemName: "play.rectangle")
+                    .font(.system(size: 1.15 * u, weight: .semibold))
+                    .foregroundStyle(Color.black.opacity(0.75))
+                    .frame(width: 2.7 * u, height: 2.7 * u)
+                    .background(Circle().fill(Color.white.opacity(0.55)))
+                    .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.07 * u))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Music video")
+            Button {
                 model.player.setLyricsEnabled(!model.player.lyricsEnabled)
             } label: {
                 Image(systemName: model.player.lyricsEnabled ? "quote.bubble.fill" : "quote.bubble")

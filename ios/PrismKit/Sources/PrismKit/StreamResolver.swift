@@ -82,7 +82,30 @@ public final class StreamResolver: @unchecked Sendable {
         guard let format = Self.selectBestFormat(info.formats, quality: quality) else {
             throw StreamResolverError.noFormats
         }
+        return try await resolveFormat(format, info: info)
+    }
 
+    /// Resolves a music video's stream. VISIONOS returns video and audio together as an HLS
+    /// manifest, which AVPlayer plays natively; muxed progressive MP4 is the fallback.
+    public func resolveVideo(_ info: PlayerInfo) async throws -> ResolvedStream {
+        if let hls = info.hlsManifestURL {
+            return ResolvedStream(
+                url: hls,
+                mimeType: "application/vnd.apple.mpegurl",
+                bitrate: 0,
+                contentLength: nil
+            )
+        }
+        let muxed = info.formats.filter {
+            !$0.isAudioOnly && ($0.url != nil || ($0.signatureCipher?.isEmpty == false))
+        }
+        guard let format = muxed.first else {
+            throw StreamResolverError.noFormats
+        }
+        return try await resolveFormat(format, info: info)
+    }
+
+    private func resolveFormat(_ format: RawStreamFormat, info: PlayerInfo) async throws -> ResolvedStream {
         if let url = format.url {
             return ResolvedStream(
                 url: url,

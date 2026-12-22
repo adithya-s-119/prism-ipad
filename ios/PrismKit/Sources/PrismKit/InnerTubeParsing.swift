@@ -378,13 +378,15 @@ public enum InnerTubeParser {
         let metadata = metadataTokens(from: subtitleRuns)
         let duration = durationSeconds(inRuns: subtitleRuns)
         let artist = cleanedName(from: metadata)
+        let kind = (subtitleRuns.first ?? "").lowercased()
         return Track(
             videoId: videoId,
             title: title,
             artist: artist,
             album: nil,
             durationSeconds: duration,
-            thumbnailURL: thumbnailURL(in: card)
+            thumbnailURL: thumbnailURL(in: card),
+            isVideo: kind.contains("video") || isVideoRenderer(card)
         )
     }
 
@@ -477,6 +479,7 @@ public enum InnerTubeParser {
             if let watchId = watchId {
                 let duration = durationSeconds(inRuns: secondRuns)
                 let artist = cleanedName(from: metadata)
+                let video = kind == "video" || isVideoRenderer(renderer)
                 songs.append(
                     Track(
                         videoId: watchId,
@@ -484,11 +487,12 @@ public enum InnerTubeParser {
                         artist: artist,
                         album: nil,
                         durationSeconds: duration,
-                        thumbnailURL: thumbnail
+                        thumbnailURL: thumbnail,
+                        isVideo: video
                     )
                 )
                 songMeta[watchId] = (
-                    isVideo: kind == "video" || isVideoRenderer(renderer),
+                    isVideo: video,
                     popularity: SearchRanker.popularity(in: secondRuns)
                 )
             } else if let browse = browse, browse.hasPrefix("VL") {
@@ -912,7 +916,8 @@ public enum InnerTubeParser {
             artist: artist,
             album: nil,
             durationSeconds: duration,
-            thumbnailURL: thumbnailURL(in: row)
+            thumbnailURL: thumbnailURL(in: row),
+            isVideo: kind == "video" || isVideoRenderer(row)
         )
     }
 
@@ -1070,7 +1075,8 @@ public enum InnerTubeParser {
             artist: bylineArtist(byline),
             album: nil,
             durationSeconds: duration,
-            thumbnailURL: thumbnailURL(in: renderer)
+            thumbnailURL: thumbnailURL(in: renderer),
+            isVideo: isVideoRenderer(renderer)
         )
     }
 
@@ -1147,14 +1153,83 @@ public enum InnerTubeParser {
             playerJSURL = URL(string: js)
         }
 
+        let hlsManifestURL = (streaming["hlsManifestUrl"] as? String)
+            .flatMap { URL(string: $0) }
+
         return PlayerInfo(
             videoId: videoId,
             title: title,
             artist: artist,
             durationSeconds: duration,
             formats: formats,
-            playerJSURL: playerJSURL
+            playerJSURL: playerJSURL,
+            hlsManifestURL: hlsManifestURL
         )
+    }
+
+    /// Rows from YouTube Music's VIDEOS-filtered search, kept in YouTube's order.
+    public static func parseVideoSearch(_ data: Data) throws -> [Track] {
+        let root = try jsonObject(data)
+        var songs: [Track] = []
+        var albums: [AlbumSummary] = []
+        var artists: [ArtistSummary] = []
+        var playlists: [PlaylistSummary] = []
+        var songMeta: [String: (isVideo: Bool, popularity: Int)] = [:]
+        for section in searchSections(in: root) {
+            let items: [[String: Any]]
+            if let shelf = section["musicShelfRenderer"] as? [String: Any] {
+                items = shelf["contents"] as? [[String: Any]] ?? []
+            } else if let itemSection = section["itemSectionRenderer"] as? [String: Any] {
+                items = itemSection["contents"] as? [[String: Any]] ?? []
+            } else {
+                continue
+            }
+            for item in items {
+                guard let renderer = item["musicResponsiveListItemRenderer"] as? [String: Any] else { continue }
+                classify(
+                    responsiveItem: renderer,
+                    songs: &songs,
+                    albums: &albums,
+                    artists: &artists,
+                    playlists: &playlists,
+                    songMeta: &songMeta
+                )
+            }
+        }
+        return songs
+    }
+
+    /// YouTube Music's own song -> music video pairing from a `next` watch queue, when present.
+    public static func counterpartVideoId(_ data: Data, videoId: String) -> String? {
+        guard let root = try? jsonObject(data) else { return nil }
+        func find(in node: Any) -> String? {
+            if let dictionary = node as? [String: Any] {
+                if let wrapper = dictionary["playlistPanelVideoWrapperRenderer"] as? [String: Any] {
+                    let primary = (wrapper["primaryRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any]
+                    let primaryId = primary?["videoId"] as? String
+                    if primaryId == videoId {
+                        let counterparts = wrapper["counterpart"] as? [[String: Any]] ?? []
+                        for entry in counterparts {
+                            if let other = (entry["counterpartRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any],
+                               let otherId = other["videoId"] as? String,
+                               !otherId.isEmpty,
+                               otherId != videoId {
+                                return otherId
+                            }
+                        }
+                    }
+                }
+                for value in dictionary.values {
+                    if let found = find(in: value) { return found }
+                }
+            } else if let array = node as? [Any] {
+                for item in array {
+                    if let found = find(in: item) { return found }
+                }
+            }
+            return nil
+        }
+        return find(in: root)
     }
 
     static func rawStreamFormat(from entry: [String: Any], isAudioOnly: Bool) -> RawStreamFormat? {

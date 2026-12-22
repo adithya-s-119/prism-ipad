@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import PrismKit
 
@@ -24,6 +25,8 @@ struct NowPlayingView: View {
     @State private var showLyricsSearch = false
     @State private var showQueue = false
     @State private var showImmersive = false
+    @State private var videoFill = false
+    @State private var showFullscreenVideo = false
 
     private var skin: PlayerSkin {
         PlayerSkin(rawValue: playerSkin) ?? .apple
@@ -32,7 +35,7 @@ struct NowPlayingView: View {
     var body: some View {
         ZStack {
             skinBackground
-            if skin == .cassette, let track = model.player.currentTrack {
+            if skin == .cassette, !model.player.videoMode, let track = model.player.currentTrack {
                 CassettePlayerView(
                     track: track,
                     onDismiss: { dismiss() },
@@ -84,6 +87,12 @@ struct NowPlayingView: View {
         .fullScreenCover(isPresented: $showImmersive) {
             ImmersiveView()
         }
+        .fullScreenCover(isPresented: $showFullscreenVideo) {
+            fullscreenVideoView
+        }
+        .onChange(of: model.player.videoMode) { _, isVideo in
+            if !isVideo { showFullscreenVideo = false }
+        }
     }
 
     private var themeAccent: Color {
@@ -134,25 +143,29 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func skinContent(track: Track, size: CGSize, isPortrait: Bool) -> some View {
-        switch skin {
-        case .apple:
-            if isPortrait {
-                portraitLayout(track: track, size: size)
-            } else {
-                landscapeLayout(track: track, size: size)
+        if model.player.videoMode {
+            videoModeLayout(track: track, size: size, isPortrait: isPortrait)
+        } else {
+            switch skin {
+            case .apple:
+                if isPortrait {
+                    portraitLayout(track: track, size: size)
+                } else {
+                    landscapeLayout(track: track, size: size)
+                }
+            case .flow:
+                flowSkin(track: track, size: size, isPortrait: isPortrait)
+            case .nothing:
+                nothingSkin(track: track, size: size, isPortrait: isPortrait)
+            case .vinyl:
+                vinylSkin(track: track, size: size, isPortrait: isPortrait)
+            case .cassette:
+                CassettePlayerView(
+                    track: track,
+                    onDismiss: { dismiss() },
+                    onShowQueue: { showQueue = true }
+                )
             }
-        case .flow:
-            flowSkin(track: track, size: size, isPortrait: isPortrait)
-        case .nothing:
-            nothingSkin(track: track, size: size, isPortrait: isPortrait)
-        case .vinyl:
-            vinylSkin(track: track, size: size, isPortrait: isPortrait)
-        case .cassette:
-            CassettePlayerView(
-                track: track,
-                onDismiss: { dismiss() },
-                onShowQueue: { showQueue = true }
-            )
         }
     }
 
@@ -185,18 +198,40 @@ struct NowPlayingView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
                 Spacer(minLength: 8)
-                Button {
-                    showImmersive = true
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(topBarIconColor)
+                HStack(spacing: 8) {
+                    Button {
+                        model.player.setVideoMode(!model.player.videoMode)
+                    } label: {
+                        ZStack {
+                            if model.player.videoLoading {
+                                ProgressView()
+                                    .tint(topBarIconColor)
+                                    .scaleEffect(0.8)
+                            } else {
+                                Image(systemName: model.player.videoMode ? "play.rectangle.fill" : "play.rectangle")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(topBarIconColor)
+                            }
+                        }
                         .frame(width: 40, height: 40)
                         .background { backButtonBackground }
                         .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.player.videoMode ? "Back to song" : "Music video")
+                    Button {
+                        showImmersive = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(topBarIconColor)
+                            .frame(width: 40, height: 40)
+                            .background { backButtonBackground }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Immersive mode")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Immersive mode")
             }
         }
         .padding(.horizontal, 20)
@@ -288,6 +323,211 @@ struct NowPlayingView: View {
         editingTime = target
         model.player.seek(to: target)
         isEditingTime = false
+    }
+
+    // MARK: - Video mode layout
+
+    @ViewBuilder
+    private func videoModeLayout(track: Track, size: CGSize, isPortrait: Bool) -> some View {
+        let contentWidth = min(size.width - 40, 760)
+        if isPortrait {
+            if model.player.lyricsEnabled {
+                VStack(spacing: 0) {
+                    videoStage(track: track, width: contentWidth, height: min(contentWidth * 9 / 16, size.height * 0.34))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 2)
+                        .padding(.bottom, 6)
+                    lyricsArea(track: track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.horizontal, 16)
+                    VStack(spacing: 10) {
+                        if let error = model.player.errorMessage { errorBanner(error) }
+                        if model.player.isLoading { loadingRow }
+                        if model.player.sleepTimerEndsAt != nil || model.player.stopAfterCurrentTrack { sleepStatusRow }
+                        progressSection
+                            .frame(width: contentWidth)
+                        transportRow
+                            .frame(width: contentWidth)
+                        volumeRow
+                            .frame(maxWidth: min(contentWidth, 420))
+                        portraitUtilityRow(width: contentWidth)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
+                }
+            } else {
+                let videoHeight = min(contentWidth * 9 / 16, size.height * 0.46)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 4)
+                    videoStage(track: track, width: contentWidth, height: videoHeight)
+                        .padding(.bottom, 14)
+                    titleRow(track: track, width: contentWidth)
+                        .padding(.bottom, 10)
+                    if let error = model.player.errorMessage {
+                        errorBanner(error)
+                            .padding(.bottom, 8)
+                    }
+                    if model.player.isLoading {
+                        loadingRow
+                            .padding(.bottom, 6)
+                    }
+                    if model.player.sleepTimerEndsAt != nil || model.player.stopAfterCurrentTrack {
+                        sleepStatusRow
+                            .padding(.bottom, 6)
+                    }
+                    progressSection
+                        .frame(width: contentWidth)
+                        .padding(.bottom, 10)
+                    transportRow
+                        .frame(width: contentWidth)
+                        .padding(.bottom, 12)
+                    volumeRow
+                        .frame(maxWidth: min(contentWidth, 420))
+                        .padding(.bottom, 12)
+                    portraitUtilityRow(width: contentWidth)
+                        .padding(.bottom, 8)
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            let videoWidth = min(max(size.width * 0.48, 360), 840)
+            let videoHeight = min(videoWidth * 9 / 16, size.height - 150)
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 28) {
+                    VStack(spacing: 10) {
+                        videoStage(track: track, width: videoWidth, height: max(videoHeight, 200))
+                        titleRow(track: track, width: videoWidth)
+                        if let error = model.player.errorMessage {
+                            errorBanner(error)
+                        }
+                        progressSection
+                            .frame(width: videoWidth)
+                        transportRow
+                            .frame(width: videoWidth)
+                        volumeRow
+                            .frame(maxWidth: min(videoWidth, 420))
+                    }
+                    .frame(width: videoWidth)
+                    if model.player.lyricsEnabled {
+                        lyricsArea(track: track)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                landscapeUtilityBar
+            }
+        }
+    }
+
+    private func videoStage(track: Track, width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            if model.player.videoLoading {
+                FillArtwork(url: model.resolvedArtworkURL ?? track.thumbnailURL)
+                    .frame(width: width, height: height)
+                    .clipped()
+            } else {
+                VideoSurfaceView(player: model.player.avPlayer, videoGravity: videoFill ? .resizeAspectFill : .resizeAspect)
+                    .frame(width: width, height: height)
+                    .background(Color.black)
+            }
+            if model.player.videoLoading {
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Loading music video...")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.6)))
+            }
+            VStack {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button {
+                        videoFill.toggle()
+                    } label: {
+                        Image(systemName: "aspectratio")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Color.black.opacity(0.5)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(videoFill ? "Fit video" : "Fill video")
+                    Button {
+                        showFullscreenVideo = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Color.black.opacity(0.5)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Full screen video")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.25), radius: 24, y: 12)
+    }
+
+    private var fullscreenVideoView: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VideoSurfaceView(player: model.player.avPlayer, videoGravity: videoFill ? .resizeAspectFill : .resizeAspect)
+                .ignoresSafeArea()
+            VStack {
+                HStack {
+                    Button {
+                        showFullscreenVideo = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 42)
+                            .background(Circle().fill(Color.black.opacity(0.5)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close full screen video")
+                    Spacer()
+                    Button {
+                        videoFill.toggle()
+                    } label: {
+                        Image(systemName: "aspectratio")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 42, height: 42)
+                            .background(Circle().fill(Color.black.opacity(0.5)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(videoFill ? "Fit video" : "Fill video")
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                Spacer()
+            }
+        }
+        .statusBarHidden()
     }
 
     // MARK: - Flow skin
@@ -534,6 +774,7 @@ struct NowPlayingView: View {
 
             // Right: karaoke, lyrics, queue, volume
             HStack(spacing: 4) {
+                videoToggleButton
                 karaokeToggleButton
                 lyricsToggleButton
                 queueButton
@@ -703,6 +944,7 @@ struct NowPlayingView: View {
                 if showsRomanizeButton {
                     romanizeToggleButton
                 }
+                videoToggleButton
                 karaokeToggleButton
                 lyricsToggleButton
                 queueButton
@@ -804,6 +1046,7 @@ struct NowPlayingView: View {
                 if showsRomanizeButton {
                     romanizeToggleButton
                 }
+                videoToggleButton
                 karaokeToggleButton
                 lyricsToggleButton
                 airPlayCircle
@@ -1071,6 +1314,15 @@ struct NowPlayingView: View {
                     Label("Share Song", systemImage: "square.and.arrow.up")
                 }
             }
+            Button {
+                model.player.setVideoMode(!model.player.videoMode)
+            } label: {
+                Label(
+                    model.player.videoMode ? "Back to the Song" : (model.player.videoUnavailable ? "No Music Video" : "Music Video"),
+                    systemImage: model.player.videoMode ? "music.note" : "play.rectangle"
+                )
+            }
+            .disabled(model.player.videoLoading || (model.player.videoUnavailable && !model.player.videoMode))
             Menu {
                 Button("Off") { model.player.cancelSleepTimer() }
                 Button("15 Minutes") { model.player.startSleepTimer(minutes: 15) }
@@ -1108,12 +1360,12 @@ struct NowPlayingView: View {
                 )
             }
             Menu {
-                karaokeLevelButton("0% ? remove vocals", level: 0)
+                karaokeLevelButton("0% - remove vocals", level: 0)
                 karaokeLevelButton("10% vocals", level: 0.10)
                 karaokeLevelButton("15% vocals", level: 0.15)
                 karaokeLevelButton("25% vocals", level: 0.25)
                 karaokeLevelButton("50% vocals", level: 0.50)
-                karaokeLevelButton("100% ? original", level: 1.0)
+                karaokeLevelButton("100% - original", level: 1.0)
             } label: {
                 Label("Karaoke vocal level", systemImage: "slider.horizontal.3")
             }
@@ -1391,6 +1643,35 @@ struct NowPlayingView: View {
         .accessibilityLabel(model.player.lyricsEnabled ? "Hide lyrics" : "Show lyrics")
     }
 
+    private var videoToggleButton: some View {
+        Button {
+            model.player.setVideoMode(!model.player.videoMode)
+        } label: {
+            ZStack {
+                if model.player.videoLoading {
+                    ProgressView()
+                        .tint(model.player.videoMode ? Color.white : Color.primary)
+                        .scaleEffect(0.75)
+                } else {
+                    Image(systemName: model.player.videoMode ? "play.rectangle.fill" : "play.rectangle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(model.player.videoMode ? Color.white : Color.primary.opacity(0.85))
+                }
+            }
+            .frame(width: 42, height: 42)
+            .background(
+                Circle().fill(
+                    model.player.videoMode
+                        ? themeAccent.opacity(0.9)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                )
+            )
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.player.videoMode)
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.player.videoMode ? "Back to song" : "Music video")
+    }
+
     private var karaokeToggleButton: some View {
         Button {
             model.player.setKaraokeEnabled(!model.player.karaokeEnabled)
@@ -1461,6 +1742,7 @@ struct NowPlayingView: View {
     private func portraitUtilityRow(width: CGFloat) -> some View {
         HStack(spacing: 10) {
             lyricsToggleButton
+            videoToggleButton
             karaokeToggleButton
             if showsRomanizeButton {
                 romanizeToggleButton
@@ -1484,6 +1766,7 @@ struct NowPlayingView: View {
                     romanizeToggleButton
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
+                videoToggleButton
                 karaokeToggleButton
                 lyricsToggleButton
                 queueButton

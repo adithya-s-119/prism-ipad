@@ -11,7 +11,11 @@ targets:
     type: application
     platform: iOS
     sources:
-      - PrismIpad
+      - path: PrismIpad
+        excludes:
+          - Resources/Models/**
+      - path: PrismIpad/Resources/Models
+        buildPhase: resources
       - Shared
     dependencies:
       - package: PrismKit
@@ -51,6 +55,8 @@ targets:
         GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGN_STYLE: Automatic
         SWIFT_OBJC_BRIDGING_HEADER: PrismIpad/PrismIpad-Bridging-Header.h
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/Vendor/onnxruntime.xcframework/ios-arm64 $(PROJECT_DIR)/Vendor/onnxruntime.xcframework/ios-arm64_x86_64-simulator"
+        HEADER_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/Vendor/onnxruntime.xcframework/ios-arm64/onnxruntime.framework/Headers $(PROJECT_DIR)/Vendor/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework/Headers"
         OTHER_LDFLAGS: "$(inherited) -lc++ -lz -framework Accelerate -framework CoreML"
   PrismWidget:
     type: app-extension

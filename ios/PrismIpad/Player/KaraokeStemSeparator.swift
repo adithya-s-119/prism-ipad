@@ -1,5 +1,8 @@
 import Accelerate
+import AudioToolbox
 import AVFoundation
+import CoreMedia
+import Darwin
 import Foundation
 import os
 
@@ -51,7 +54,7 @@ final class SpleeterEngine {
     private static func takeError(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
         guard let pointer else { return nil }
         defer { prism_spleeter_free_error(pointer) }
-        return String(cString: pointer)
+        return String(cString: UnsafePointer(pointer))
     }
 
     /// `input` is the magnitude tensor [2, 1, 512, 1024] flattened (2 * 512 * 1024 floats).
@@ -149,7 +152,7 @@ enum KaraokeStemResult {
 }
 
 /// Memory-mapped 16-bit stereo 44.1 kHz vocal stem. Read-only and safe to share with the audio tap.
-final class MappedVocalStem {
+final class MappedVocalStem: @unchecked Sendable {
     private let pointer: UnsafeMutableRawPointer
     let frameCount: Int
 
@@ -411,7 +414,7 @@ enum KaraokeStemSeparator {
                     }
                     for k in bins..<spec {
                         maskedRe[k] = specRe[specBase + k] * extensionMask
-                        maskedIm[k] = 0
+                        maskedIm[k] = specIm[specBase + k] * extensionMask
                     }
                     fft.inverse(re: maskedRe, im: maskedIm, window: window, output: &frameSamples)
                     for n in 0..<nFFT {
@@ -450,7 +453,8 @@ enum KaraokeStemSeparator {
                 buffer[i * 2 + 1] = Int16(max(-32_768, min(32_767, right * 32_767)))
             }
             let data = buffer.withUnsafeBufferPointer { pointer in
-                Data(buffer: UnsafeBufferPointer(start: pointer.baseAddress, count: count * 2))
+                guard let base = pointer.baseAddress else { return Data() }
+                return Data(buffer: UnsafeBufferPointer(start: base, count: count * 2))
             }
             try handle.write(contentsOf: data)
             written += count

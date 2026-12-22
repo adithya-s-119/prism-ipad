@@ -1,6 +1,6 @@
 #include "SpleeterOnnx.h"
 
-#include <onnxruntime/onnxruntime_c_api.h>
+#include "onnxruntime_c_api.h"
 #include <stdlib.h>
 #include <string.h>
 
