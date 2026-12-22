@@ -568,6 +568,14 @@ final class PlaybackController {
             prefetchedStream = nil
             guard currentTrack?.videoId == track.videoId else { return }
             isLoading = false
+            if videoMode {
+                // The music video took over while the song was resolving; keep the audio stream for switching back.
+                currentStream = prefetched.stream
+                updateNowPlayingInfo()
+                prefetchNextTrackIfNeeded()
+                prefetchRadioIfNeeded()
+                return
+            }
             attachAndPlay(stream: prefetched.stream, resumeAt: resumeAt)
             errorMessage = nil
             updateNowPlayingInfo()
@@ -587,6 +595,15 @@ final class PlaybackController {
             let stream = try await resolver.resolve(info, quality: quality)
             guard currentTrack?.videoId == track.videoId else {
                 log.info("resolve dropped: track changed video=\(track.videoId, privacy: .public)")
+                return
+            }
+            if videoMode {
+                // The music video took over while the song was resolving; keep the audio stream for switching back.
+                currentStream = stream
+                isLoading = false
+                updateNowPlayingInfo()
+                prefetchNextTrackIfNeeded()
+                prefetchRadioIfNeeded()
                 return
             }
             let host = stream.url.host ?? "-"
@@ -609,6 +626,12 @@ final class PlaybackController {
             prefetchRadioIfNeeded()
         } catch {
             guard currentTrack?.videoId == track.videoId else { return }
+            if videoMode {
+                // The music video is already playing; an audio resolve failure must not stop it.
+                isLoading = false
+                log.info("audio resolve failed after video took over video=\(track.videoId, privacy: .public)")
+                return
+            }
             isLoading = false
             isPlaying = false
             let summary = Self.errorSummary(error)
@@ -1455,9 +1478,11 @@ final class PlaybackController {
             forName: .AVPlayerItemDidPlayToEndTime,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let endedItem = notification.object as? AVPlayerItem
             Task { @MainActor [weak self] in
-                await self?.handleTrackEnded()
+                guard let self, endedItem === self.player.currentItem else { return }
+                await self.handleTrackEnded()
             }
         }
         failObserver = NotificationCenter.default.addObserver(

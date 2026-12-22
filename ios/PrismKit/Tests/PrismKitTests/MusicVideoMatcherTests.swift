@@ -88,4 +88,19 @@ final class MusicVideoMatcherTests: XCTestCase {
         let stream = try await resolver.resolveVideo(info)
         XCTAssertEqual(stream.url, try XCTUnwrap(muxed.url))
     }
+
+    func testParsePlayerKeepsHLSManifest() throws {
+        let payload: [String: Any] = [
+            "playabilityStatus": ["status": "OK"],
+            "videoDetails": ["videoId": "v", "title": "Song", "author": "Artist", "lengthSeconds": "180"],
+            "streamingData": [
+                "hlsManifestUrl": "https://example.com/video/index.m3u8",
+                "formats": [],
+                "adaptiveFormats": []
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let info = try InnerTubeParser.parsePlayer(data)
+        XCTAssertEqual(info.hlsManifestURL?.absoluteString, "https://example.com/video/index.m3u8")
+    }
 }

@@ -188,6 +188,7 @@ final class MappedVocalStem: @unchecked Sendable {
         guard frame.isFinite, frame >= 0 else { return (0, 0) }
         let maxIndex = frameCount - 1
         guard maxIndex >= 0 else { return (0, 0) }
+        if frame >= Double(frameCount) { return (0, 0) }
         if frame >= Double(maxIndex) {
             let pair = pair(at: maxIndex)
             return pair
@@ -321,7 +322,8 @@ enum KaraokeStemSeparator {
                    let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
                     let float = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
                     let planar = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-                    if !float || planar || asbd.mChannelsPerFrame != 2 || asbd.mBitsPerChannel != 32 {
+                    let rateOK = abs(asbd.mSampleRate - rate) < 1.0
+                    if !float || planar || asbd.mChannelsPerFrame != 2 || asbd.mBitsPerChannel != 32 || !rateOK {
                         throw SpleeterError(message: "Unexpected decoded audio format")
                     }
                 }

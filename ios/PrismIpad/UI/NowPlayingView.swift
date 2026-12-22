@@ -325,6 +325,10 @@ struct NowPlayingView: View {
         isEditingTime = false
     }
 
+    private var videoGravity: AVLayerVideoGravity {
+        videoFill ? .resizeAspectFill : .resizeAspect
+    }
+
     // MARK: - Video mode layout
 
     @ViewBuilder
@@ -432,7 +436,7 @@ struct NowPlayingView: View {
                     .frame(width: width, height: height)
                     .clipped()
             } else {
-                VideoSurfaceView(player: model.player.avPlayer, videoGravity: videoFill ? .resizeAspectFill : .resizeAspect)
+                VideoSurfaceView(player: model.player.avPlayer, videoGravity: videoGravity)
                     .frame(width: width, height: height)
                     .background(Color.black)
             }
@@ -492,7 +496,7 @@ struct NowPlayingView: View {
     private var fullscreenVideoView: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VideoSurfaceView(player: model.player.avPlayer, videoGravity: videoFill ? .resizeAspectFill : .resizeAspect)
+            VideoSurfaceView(player: model.player.avPlayer, videoGravity: videoGravity)
                 .ignoresSafeArea()
             VStack {
                 HStack {
