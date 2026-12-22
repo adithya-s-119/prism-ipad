@@ -132,9 +132,9 @@ final class MusicVideoMatcherTests: XCTestCase {
                                                         "text": [
                                                             "runs": [
                                                                 ["text": "Queen Music videos"],
-                                                                ["text": " ? "],
+                                                                ["text": "\u{2022}"],
                                                                 ["text": "25K views"],
-                                                                ["text": " ? "],
+                                                                ["text": "\u{2022}"],
                                                                 ["text": "6:03"]
                                                             ]
                                                         ]
