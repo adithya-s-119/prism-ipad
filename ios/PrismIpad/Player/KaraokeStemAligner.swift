@@ -1,0 +1,337 @@
+import Accelerate
+import Foundation
+import os
+
+/// Result of matching the separated vocal stem against what is actually playing.
+struct KaraokeStemAlignment: Sendable {
+    var matched: Bool = false
+    var lagSeconds: Double = 0
+}
+
+/// Keeps a short ring of recent playback audio and periodically cross-correlates it with the
+/// separated vocal stem (like Prism's VocalStemProcessor) to find the small decode offset between
+/// the stem and the playing stream. ML subtraction is only enabled while the match is strong, so
+/// a misaligned or missing stem falls back to the quick centre reduction instead of letting the
+/// vocals come back.
+final class KaraokeStemAligner: @unchecked Sendable {
+    private struct Ring: Sendable {
+        var samples: [Float] = []
+        var capacity: Int = 0
+        var writeIndex: Int = 0
+        var count: Int = 0
+        var sampleRate: Double = 48_000
+        var nextTime: Double = .nan
+    }
+
+    private struct State: Sendable {
+        var matched = false
+        var lagSeconds: Double = 0
+        var misses = 0
+        var lastCheckedEndTime: Double = .nan
+        var stemGeneration = 0
+    }
+
+    private let ringLock = OSAllocatedUnfairLock(initialState: Ring())
+    private let stateLock = OSAllocatedUnfairLock(initialState: State())
+    private let stemLock = OSAllocatedUnfairLock<MappedVocalStem?>(initialState: nil)
+    private let timerLock = NSLock()
+    private let queue = DispatchQueue(label: "com.prism.music.ios.stem-align", qos: .utility)
+    private var timer: DispatchSourceTimer?
+
+    private let analysisRate: Double = 8_000
+    private let windowSeconds: Double = 1.5
+    private let maxLagSeconds: Double = 0.15
+    private let minCorrelation: Float = 0.15
+    private let minEnergy: Float = 1e-6
+
+    // MARK: Lifecycle
+
+    func start(sampleRate: Double) {
+        let rate = sampleRate > 0 ? sampleRate : 48_000
+        let capacity = max(Int(rate * 4.0), 1)
+        ringLock.withLock { ring in
+            ring.samples = [Float](repeating: 0, count: capacity)
+            ring.capacity = capacity
+            ring.writeIndex = 0
+            ring.count = 0
+            ring.sampleRate = rate
+            ring.nextTime = .nan
+        }
+        stateLock.withLock { $0 = State() }
+        timerLock.lock()
+        timer?.cancel()
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now() + .milliseconds(350), repeating: .milliseconds(350))
+        source.setEventHandler { [weak self] in self?.check() }
+        timer = source
+        timerLock.unlock()
+        source.resume()
+    }
+
+    func stop() {
+        timerLock.lock()
+        timer?.cancel()
+        timer = nil
+        timerLock.unlock()
+        ringLock.withLock { ring in
+            ring.count = 0
+            ring.writeIndex = 0
+            ring.nextTime = .nan
+        }
+        stateLock.withLock { $0 = State() }
+    }
+
+    func setStem(_ stem: MappedVocalStem?) {
+        stemLock.withLock { $0 = stem }
+        stateLock.withLock { state in
+            state.matched = false
+            state.lagSeconds = 0
+            state.misses = 0
+            state.lastCheckedEndTime = .nan
+            state.stemGeneration &+= 1
+        }
+    }
+
+    func currentAlignment() -> KaraokeStemAlignment {
+        stateLock.withLock { state in
+            KaraokeStemAlignment(matched: state.matched, lagSeconds: state.lagSeconds)
+        }
+    }
+
+    // MARK: Recording (called on the audio thread)
+
+    func recordPlanarFloat(
+        left: UnsafePointer<Float>,
+        right: UnsafePointer<Float>,
+        frames: Int,
+        startTime: Double,
+        rate: Double
+    ) {
+        guard startTime.isFinite, frames > 0 else { return }
+        ringLock.withLock { ring in
+            guard ring.capacity > 0 else { return }
+            if ring.nextTime.isFinite && abs(startTime - ring.nextTime) > 0.05 {
+                ring.writeIndex = 0
+                ring.count = 0
+            }
+            ring.nextTime = startTime + Double(frames) / rate
+            for i in 0..<frames {
+                ring.samples[ring.writeIndex] = (left[i] + right[i]) * 0.5
+                ring.writeIndex += 1
+                if ring.writeIndex >= ring.capacity { ring.writeIndex = 0 }
+                if ring.count < ring.capacity { ring.count += 1 }
+            }
+        }
+    }
+
+    func recordInterleavedFloat(
+        samples: UnsafePointer<Float>,
+        stride: Int,
+        frames: Int,
+        startTime: Double,
+        rate: Double
+    ) {
+        guard startTime.isFinite, frames > 0, stride >= 2 else { return }
+        ringLock.withLock { ring in
+            guard ring.capacity > 0 else { return }
+            if ring.nextTime.isFinite && abs(startTime - ring.nextTime) > 0.05 {
+                ring.writeIndex = 0
+                ring.count = 0
+            }
+            ring.nextTime = startTime + Double(frames) / rate
+            for i in 0..<frames {
+                let base = i * stride
+                ring.samples[ring.writeIndex] = (samples[base] + samples[base + 1]) * 0.5
+                ring.writeIndex += 1
+                if ring.writeIndex >= ring.capacity { ring.writeIndex = 0 }
+                if ring.count < ring.capacity { ring.count += 1 }
+            }
+        }
+    }
+
+    func recordPlanarInt16(
+        left: UnsafePointer<Int16>,
+        right: UnsafePointer<Int16>,
+        frames: Int,
+        startTime: Double,
+        rate: Double
+    ) {
+        guard startTime.isFinite, frames > 0 else { return }
+        ringLock.withLock { ring in
+            guard ring.capacity > 0 else { return }
+            if ring.nextTime.isFinite && abs(startTime - ring.nextTime) > 0.05 {
+                ring.writeIndex = 0
+                ring.count = 0
+            }
+            ring.nextTime = startTime + Double(frames) / rate
+            for i in 0..<frames {
+                let mono = (Float(left[i]) + Float(right[i])) / 65_536.0
+                ring.samples[ring.writeIndex] = mono
+                ring.writeIndex += 1
+                if ring.writeIndex >= ring.capacity { ring.writeIndex = 0 }
+                if ring.count < ring.capacity { ring.count += 1 }
+            }
+        }
+    }
+
+    func recordInterleavedInt16(
+        samples: UnsafePointer<Int16>,
+        stride: Int,
+        frames: Int,
+        startTime: Double,
+        rate: Double
+    ) {
+        guard startTime.isFinite, frames > 0, stride >= 2 else { return }
+        ringLock.withLock { ring in
+            guard ring.capacity > 0 else { return }
+            if ring.nextTime.isFinite && abs(startTime - ring.nextTime) > 0.05 {
+                ring.writeIndex = 0
+                ring.count = 0
+            }
+            ring.nextTime = startTime + Double(frames) / rate
+            for i in 0..<frames {
+                let base = i * stride
+                let mono = (Float(samples[base]) + Float(samples[base + 1])) / 65_536.0
+                ring.samples[ring.writeIndex] = mono
+                ring.writeIndex += 1
+                if ring.writeIndex >= ring.capacity { ring.writeIndex = 0 }
+                if ring.count < ring.capacity { ring.count += 1 }
+            }
+        }
+    }
+
+    // MARK: Alignment
+
+    private func check() {
+        let stem = stemLock.withLock { $0 }
+        let generation = stateLock.withLock { $0.stemGeneration }
+        guard let stem else {
+            stateLock.withLock { state in
+                guard state.stemGeneration == generation else { return }
+                state.matched = false
+                state.lagSeconds = 0
+                state.misses = 0
+            }
+            return
+        }
+
+        var window: [Float] = []
+        var windowStart: Double = 0
+        var windowRate: Double = 0
+        var endTime: Double = .nan
+        let ready = ringLock.withLock { ring -> Bool in
+            guard ring.capacity > 0, ring.count > 0 else { return false }
+            let rate = ring.sampleRate
+            let want = min(ring.count, Int(windowSeconds * rate))
+            guard want >= Int(rate) else { return false }
+            let startIndex = (ring.writeIndex - want + ring.capacity) % ring.capacity
+            var samples = [Float](repeating: 0, count: want)
+            for i in 0..<want {
+                samples[i] = ring.samples[(startIndex + i) % ring.capacity]
+            }
+            window = samples
+            windowRate = rate
+            endTime = ring.nextTime
+            windowStart = endTime - Double(want) / rate
+            return true
+        }
+        guard ready, endTime.isFinite else { return }
+
+        let alreadyChecked = stateLock.withLock { state -> Bool in
+            state.stemGeneration == generation && state.lastCheckedEndTime == endTime
+        }
+        if alreadyChecked { return }
+
+        let musicCount = Int(Double(window.count) / windowRate * analysisRate)
+        guard musicCount > Int(analysisRate * 0.5) else { return }
+        var music = [Float](repeating: 0, count: musicCount)
+        for i in 0..<musicCount {
+            let pos = Double(i) / analysisRate * windowRate
+            let idx = min(Int(pos), window.count - 1)
+            let next = min(idx + 1, window.count - 1)
+            let frac = Float(pos - Double(idx))
+            music[i] = window[idx] + (window[next] - window[idx]) * frac
+        }
+
+        let maxLagSamples = Int(maxLagSeconds * analysisRate)
+        let stemCount = musicCount + 2 * maxLagSamples
+        let stemStart = windowStart - maxLagSeconds
+        let stemRate = KaraokeStemSeparator.rate
+        var stemMono = [Float](repeating: 0, count: stemCount)
+        for i in 0..<stemCount {
+            let time = stemStart + Double(i) / analysisRate
+            let pair = stem.sample(atFrame: time * stemRate)
+            stemMono[i] = (pair.0 + pair.1) * 0.5
+        }
+
+        var musicEnergy: Float = 0
+        for value in music { musicEnergy += value * value }
+        guard musicEnergy / Float(max(musicCount, 1)) > minEnergy else {
+            markChecked(generation: generation, endTime: endTime)
+            return
+        }
+
+        var prefix = [Float](repeating: 0, count: stemCount + 1)
+        for i in 0..<stemCount {
+            prefix[i + 1] = prefix[i] + stemMono[i] * stemMono[i]
+        }
+
+        var bestRho: Float = -1
+        var bestOffset = 0
+        let step = 2
+        let lastOffset = stemCount - musicCount
+        music.withUnsafeBufferPointer { musicPointer in
+            stemMono.withUnsafeBufferPointer { stemPointer in
+                guard let musicBase = musicPointer.baseAddress,
+                      let stemBase = stemPointer.baseAddress else { return }
+                var offset = 0
+                while offset <= lastOffset {
+                    var dot: Float = 0
+                    vDSP_dotpr(
+                        musicBase,
+                        1,
+                        stemBase.advanced(by: offset),
+                        1,
+                        &dot,
+                        vDSP_Length(musicCount)
+                    )
+                    let stemEnergy = prefix[offset + musicCount] - prefix[offset]
+                    if stemEnergy / Float(max(musicCount, 1)) > minEnergy {
+                        let rho = dot / sqrt(musicEnergy * stemEnergy + 1e-12)
+                        if rho > bestRho {
+                            bestRho = rho
+                            bestOffset = offset
+                        }
+                    }
+                    offset += step
+                }
+            }
+        }
+
+        let lag = Double(bestOffset - maxLagSamples) / analysisRate
+        let matched = bestRho >= minCorrelation
+        stateLock.withLock { state in
+            guard state.stemGeneration == generation else { return }
+            state.lastCheckedEndTime = endTime
+            if matched {
+                state.matched = true
+                state.lagSeconds = lag
+                state.misses = 0
+            } else if state.matched {
+                state.misses += 1
+                if state.misses >= 2 {
+                    state.matched = false
+                    state.lagSeconds = 0
+                    state.misses = 0
+                }
+            }
+        }
+    }
+
+    private func markChecked(generation: Int, endTime: Double) {
+        stateLock.withLock { state in
+            guard state.stemGeneration == generation else { return }
+            state.lastCheckedEndTime = endTime
+        }
+    }
+}

@@ -200,40 +200,18 @@ struct NowPlayingView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
                 Spacer(minLength: 8)
-                HStack(spacing: 8) {
-                    Button {
-                        model.player.setVideoMode(!model.player.videoMode)
-                    } label: {
-                        ZStack {
-                            if model.player.videoLoading {
-                                ProgressView()
-                                    .tint(topBarIconColor)
-                                    .scaleEffect(0.8)
-                            } else {
-                                Image(systemName: model.player.videoMode ? "play.rectangle.fill" : "play.rectangle")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(topBarIconColor)
-                            }
-                        }
+                Button {
+                    showImmersive = true
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(topBarIconColor)
                         .frame(width: 40, height: 40)
                         .background { backButtonBackground }
                         .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(model.player.videoMode ? "Back to song" : "Music video")
-                    Button {
-                        showImmersive = true
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(topBarIconColor)
-                            .frame(width: 40, height: 40)
-                            .background { backButtonBackground }
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Immersive mode")
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Immersive mode")
             }
         }
         .padding(.horizontal, 20)
