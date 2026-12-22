@@ -5,6 +5,7 @@ import CoreMedia
 import Darwin
 import Foundation
 import os
+import PrismKit
 
 /// Result of running Spleeter's two ONNX networks on one chunk.
 struct SpleeterError: LocalizedError {
@@ -69,8 +70,8 @@ final class SpleeterEngine {
         let session = try ensureLoaded()
         var output = [Float](repeating: 0, count: count)
         var errorPointer: UnsafeMutablePointer<CChar>?
-        let status = input.withUnsafeBufferPointer { inputPointer in
-            output.withUnsafeMutableBufferPointer { outputPointer in
+        let status: Int32 = input.withUnsafeBufferPointer { inputPointer -> Int32 in
+            output.withUnsafeMutableBufferPointer { outputPointer -> Int32 in
                 guard let inputBase = inputPointer.baseAddress, let outputBase = outputPointer.baseAddress else { return -1 }
                 return prism_spleeter_run(session, inputBase, outputBase, &errorPointer)
             }

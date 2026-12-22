@@ -1025,7 +1025,7 @@ final class PlaybackController {
         karaokeStemTrackId = videoId
         karaokeStemStatus = "Preparing ML vocals... 0%"
         karaokeStemTask = Task { [weak self] in
-            let result = await KaraokeStemSeparator.separate(stream: stream, videoId: videoId) { [weak self] progress in
+            let result = await KaraokeStemSeparator.separate(stream: stream, videoId: videoId) { [weak self] (progress: Double) in
                 let percent = Int((progress * 100).rounded())
                 Task { @MainActor in
                     guard let self, self.karaokeStemTrackId == videoId else { return }
