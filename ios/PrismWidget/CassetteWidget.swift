@@ -97,8 +97,17 @@ struct WidgetCassetteTapeView: View {
             CGPoint(x: 96.4, y: 60.4)
         ]
         ZStack(alignment: .topLeading) {
-            shell(u: u, width: width, height: height)
-            label(u: u, title: title, artist: artist, titleSize: titleSize, artistSize: artistSize, sideSize: sideSize, markSize: markSize)
+            CassetteShellView(u: u, width: width, height: height)
+            CassetteLabelView(
+                u: u,
+                snapshot: snapshot,
+                title: title,
+                artist: artist,
+                titleSize: titleSize,
+                artistSize: artistSize,
+                sideSize: sideSize,
+                markSize: markSize
+            )
             WidgetCassetteReelWindow(
                 u: u,
                 progress: progress,
@@ -116,133 +125,6 @@ struct WidgetCassetteTapeView: View {
             sheen(u: u, width: width, height: height)
         }
         .frame(width: width, height: height)
-    }
-
-    private func shell(u: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        CassetteShellBase(u: u, width: width, height: height)
-            .overlay(
-                RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
-                    .stroke(Color.white.opacity(0.12), lineWidth: max(0.6 * u, 0.5))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
-                    .stroke(Color.black.opacity(0.45), lineWidth: max(0.5 * u, 0.4))
-                    .padding(max(0.5 * u, 0.4))
-            )
-            .shadow(color: Color.black.opacity(0.6), radius: max(6 * u, 4), x: 0, y: max(4 * u, 2))
-    }
-
-    private func label(
-        u: CGFloat,
-        title: String,
-        artist: String,
-        titleSize: CGFloat,
-        artistSize: CGFloat,
-        sideSize: CGFloat,
-        markSize: CGFloat
-    ) -> some View {
-        let labelWidth: CGFloat = 90 * u
-        let labelHeight: CGFloat = 41 * u
-        return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
-                .fill(Color(red: 241.0 / 255.0, green: 233.0 / 255.0, blue: 214.0 / 255.0))
-                .frame(width: labelWidth, height: labelHeight)
-            labelWriting(u: u, title: title, artist: artist, titleSize: titleSize, artistSize: artistSize, sideSize: sideSize)
-            artworkBand(u: u, width: labelWidth, height: 28 * u)
-                .offset(y: 13 * u)
-            labelMarks(u: u, size: markSize, labelWidth: labelWidth, labelHeight: labelHeight)
-        }
-        .frame(width: labelWidth, height: labelHeight, alignment: .topLeading)
-        .clipShape(RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 1.4 * u, style: .continuous)
-                .stroke(Color.black.opacity(0.25), lineWidth: max(0.3 * u, 0.4))
-        )
-        .shadow(color: Color.black.opacity(0.35), radius: max(1.2 * u, 1), x: 0, y: max(0.6 * u, 0.5))
-        .offset(x: 5 * u, y: 4 * u)
-    }
-
-    private func labelWriting(
-        u: CGFloat,
-        title: String,
-        artist: String,
-        titleSize: CGFloat,
-        artistSize: CGFloat,
-        sideSize: CGFloat
-    ) -> some View {
-        let ink = Color(red: 38.0 / 255.0, green: 32.0 / 255.0, blue: 44.0 / 255.0)
-        return ZStack(alignment: .topLeading) {
-            Text("A")
-                .font(.system(size: sideSize, weight: .heavy))
-                .foregroundStyle(Color(red: 236.0 / 255.0, green: 108.0 / 255.0, blue: 44.0 / 255.0))
-                .offset(x: 2.4 * u, y: max(0.8 * u, 0.5))
-            Text(title)
-                .font(.system(size: titleSize, weight: .semibold, design: .serif))
-                .italic()
-                .foregroundStyle(ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .frame(width: 76 * u, alignment: .leading)
-                .offset(x: 9.4 * u, y: max(1.1 * u, 0.6))
-            Text(artist)
-                .font(.system(size: artistSize, weight: .medium, design: .serif))
-                .foregroundStyle(ink.opacity(0.72))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(width: 78 * u, alignment: .leading)
-                .offset(x: 9.4 * u, y: 7.6 * u)
-        }
-    }
-
-    private func labelMarks(u: CGFloat, size: CGFloat, labelWidth: CGFloat, labelHeight: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            mark("PRISM", size: size, u: u)
-            Spacer(minLength: 0)
-            mark("C60", size: size, u: u)
-        }
-        .padding(.horizontal, 2 * u)
-        .padding(.bottom, max(1.4 * u, 1))
-        .frame(width: labelWidth, height: labelHeight, alignment: .bottom)
-    }
-
-    @ViewBuilder
-    private func artworkBand(u: CGFloat, width: CGFloat, height: CGFloat) -> some View {
-        if let image = snapshot?.artworkImage {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: width, height: height)
-                .clipped()
-                .saturation(0.85)
-                .overlay(Color(red: 0.55, green: 0.45, blue: 0.30).opacity(0.10))
-        } else {
-            LinearGradient(
-                colors: [
-                    snapshot?.primaryColor ?? Color(red: 0.49, green: 0.36, blue: 1.0),
-                    snapshot?.secondaryColor ?? Color(red: 0.91, green: 0.44, blue: 0.65)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .frame(width: width, height: height)
-            .overlay(
-                Image(systemName: "music.note")
-                    .font(.system(size: max(6 * u, 8), weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-            )
-        }
-    }
-
-    private func mark(_ text: String, size: CGFloat, u: CGFloat) -> some View {
-        Text(text)
-            .font(.system(size: size, weight: .bold))
-            .foregroundStyle(Color(red: 241.0 / 255.0, green: 233.0 / 255.0, blue: 214.0 / 255.0))
-            .padding(.horizontal, max(1.0 * u, 1.5))
-            .padding(.vertical, max(0.3 * u, 0.5))
-            .background(
-                RoundedRectangle(cornerRadius: max(0.6 * u, 1), style: .continuous)
-                    .fill(Color.black.opacity(0.45))
-            )
     }
 
     private func mouth(u: CGFloat) -> some View {
@@ -312,25 +194,149 @@ struct WidgetCassetteTapeView: View {
     }
 }
 
-private struct CassetteShellBase: View {
+private struct CassetteShellView: View {
     let u: CGFloat
     let width: CGFloat
     let height: CGFloat
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.20, green: 0.20, blue: 0.22),
-                        Color(red: 0.145, green: 0.145, blue: 0.165),
-                        Color(red: 0.115, green: 0.115, blue: 0.135)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
+        let corner: CGFloat = 3.2 * u
+        let outerLine: CGFloat = max(0.6 * u, 0.5)
+        let innerLine: CGFloat = max(0.5 * u, 0.4)
+        let innerInset: CGFloat = max(0.5 * u, 0.4)
+        let shadowRadius: CGFloat = max(6 * u, 4)
+        let shadowY: CGFloat = max(4 * u, 2)
+        return ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.20, green: 0.20, blue: 0.22),
+                            Color(red: 0.145, green: 0.145, blue: 0.165),
+                            Color(red: 0.115, green: 0.115, blue: 0.135)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .stroke(Color.white.opacity(0.12), lineWidth: outerLine)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .stroke(Color.black.opacity(0.45), lineWidth: innerLine)
+                .padding(innerInset)
+        }
+        .frame(width: width, height: height)
+        .shadow(color: Color.black.opacity(0.6), radius: shadowRadius, x: 0, y: shadowY)
+    }
+}
+
+private struct CassetteLabelView: View {
+    let u: CGFloat
+    let snapshot: PrismNowPlayingSnapshot?
+    let title: String
+    let artist: String
+    let titleSize: CGFloat
+    let artistSize: CGFloat
+    let sideSize: CGFloat
+    let markSize: CGFloat
+
+    var body: some View {
+        let labelWidth: CGFloat = 90 * u
+        let labelHeight: CGFloat = 41 * u
+        let corner: CGFloat = 1.4 * u
+        let edgeLine: CGFloat = max(0.3 * u, 0.4)
+        let shadowRadius: CGFloat = max(1.2 * u, 1)
+        let shadowY: CGFloat = max(0.6 * u, 0.5)
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(Color(red: 241.0 / 255.0, green: 233.0 / 255.0, blue: 214.0 / 255.0))
+            writing
+            artworkBand(width: labelWidth, height: 28 * u)
+                .offset(y: 13 * u)
+            marks(width: labelWidth, height: labelHeight)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .stroke(Color.black.opacity(0.25), lineWidth: edgeLine)
+        }
+        .frame(width: labelWidth, height: labelHeight, alignment: .topLeading)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .shadow(color: Color.black.opacity(0.35), radius: shadowRadius, x: 0, y: shadowY)
+        .offset(x: 5 * u, y: 4 * u)
+    }
+
+    private var writing: some View {
+        let ink = Color(red: 38.0 / 255.0, green: 32.0 / 255.0, blue: 44.0 / 255.0)
+        return ZStack(alignment: .topLeading) {
+            Text("A")
+                .font(.system(size: sideSize, weight: .heavy))
+                .foregroundStyle(Color(red: 236.0 / 255.0, green: 108.0 / 255.0, blue: 44.0 / 255.0))
+                .offset(x: 2.4 * u, y: max(0.8 * u, 0.5))
+            Text(title)
+                .font(.system(size: titleSize, weight: .semibold, design: .serif))
+                .italic()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(width: 76 * u, alignment: .leading)
+                .offset(x: 9.4 * u, y: max(1.1 * u, 0.6))
+            Text(artist)
+                .font(.system(size: artistSize, weight: .medium, design: .serif))
+                .foregroundStyle(ink.opacity(0.72))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(width: 78 * u, alignment: .leading)
+                .offset(x: 9.4 * u, y: 7.6 * u)
+        }
+    }
+
+    @ViewBuilder
+    private func artworkBand(width: CGFloat, height: CGFloat) -> some View {
+        if let image = snapshot?.artworkImage {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: width, height: height)
+                .clipped()
+                .saturation(0.85)
+                .overlay(Color(red: 0.55, green: 0.45, blue: 0.30).opacity(0.10))
+        } else {
+            LinearGradient(
+                colors: [
+                    snapshot?.primaryColor ?? Color(red: 0.49, green: 0.36, blue: 1.0),
+                    snapshot?.secondaryColor ?? Color(red: 0.91, green: 0.44, blue: 0.65)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
             .frame(width: width, height: height)
+            .overlay(
+                Image(systemName: "music.note")
+                    .font(.system(size: max(6 * u, 8), weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            )
+        }
+    }
+
+    private func marks(width: CGFloat, height: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            mark("PRISM")
+            Spacer(minLength: 0)
+            mark("C60")
+        }
+        .padding(.horizontal, 2 * u)
+        .padding(.bottom, max(1.4 * u, 1))
+        .frame(width: width, height: height, alignment: .bottom)
+    }
+
+    private func mark(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: markSize, weight: .bold))
+            .foregroundStyle(Color(red: 241.0 / 255.0, green: 233.0 / 255.0, blue: 214.0 / 255.0))
+            .padding(.horizontal, max(1.0 * u, 1.5))
+            .padding(.vertical, max(0.3 * u, 0.5))
+            .background(
+                RoundedRectangle(cornerRadius: max(0.6 * u, 1), style: .continuous)
+                    .fill(Color.black.opacity(0.45))
+            )
     }
 }
 
