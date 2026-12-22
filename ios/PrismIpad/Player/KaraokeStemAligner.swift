@@ -31,6 +31,13 @@ final class KaraokeStemAligner: @unchecked Sendable {
         var stemGeneration = 0
     }
 
+    private struct WindowSnapshot: Sendable {
+        let samples: [Float]
+        let startTime: Double
+        let rate: Double
+        let endTime: Double
+    }
+
     private let ringLock = OSAllocatedUnfairLock(initialState: Ring())
     private let stateLock = OSAllocatedUnfairLock(initialState: State())
     private let stemLock = OSAllocatedUnfairLock<MappedVocalStem?>(initialState: nil)
@@ -215,27 +222,29 @@ final class KaraokeStemAligner: @unchecked Sendable {
             return
         }
 
-        var window: [Float] = []
-        var windowStart: Double = 0
-        var windowRate: Double = 0
-        var endTime: Double = .nan
-        let ready = ringLock.withLock { ring -> Bool in
-            guard ring.capacity > 0, ring.count > 0 else { return false }
+        let snapshot = ringLock.withLock { ring -> WindowSnapshot? in
+            guard ring.capacity > 0, ring.count > 0 else { return nil }
             let rate = ring.sampleRate
             let want = min(ring.count, Int(windowSeconds * rate))
-            guard want >= Int(rate) else { return false }
+            guard want >= Int(rate) else { return nil }
             let startIndex = (ring.writeIndex - want + ring.capacity) % ring.capacity
             var samples = [Float](repeating: 0, count: want)
             for i in 0..<want {
                 samples[i] = ring.samples[(startIndex + i) % ring.capacity]
             }
-            window = samples
-            windowRate = rate
-            endTime = ring.nextTime
-            windowStart = endTime - Double(want) / rate
-            return true
+            let end = ring.nextTime
+            return WindowSnapshot(
+                samples: samples,
+                startTime: end - Double(want) / rate,
+                rate: rate,
+                endTime: end
+            )
         }
-        guard ready, endTime.isFinite else { return }
+        guard let snapshot = snapshot, snapshot.endTime.isFinite else { return }
+        let window = snapshot.samples
+        let windowStart = snapshot.startTime
+        let windowRate = snapshot.rate
+        let endTime = snapshot.endTime
 
         let alreadyChecked = stateLock.withLock { state -> Bool in
             state.stemGeneration == generation && state.lastCheckedEndTime == endTime
