@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import CoreMedia
 import Foundation
 import MediaToolbox
 import os

@@ -146,7 +146,7 @@ final class SpleeterFFT {
     }
 }
 
-enum KaraokeStemResult {
+enum KaraokeStemResult: Sendable {
     case success(URL)
     case failure(String)
 }
