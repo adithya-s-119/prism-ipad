@@ -11,8 +11,14 @@ import os
 /// kick/bass survive) from left and right turns the vocals down. `reduction` is 0 (original) to
 /// 1 (vocals out).
 final class KaraokeAudioProcessor {
+    private struct PlaybackReference: Sendable {
+        var time: Double = .nan
+        var generation = 0
+    }
+
     private let reductionLock = OSAllocatedUnfairLock(initialState: Float(0))
     private let stemLock = OSAllocatedUnfairLock<MappedVocalStem?>(initialState: nil)
+    private let referenceLock = OSAllocatedUnfairLock(initialState: PlaybackReference())
     private let aligner = KaraokeStemAligner()
 
     // Audio-thread state, set in prepare().
@@ -27,6 +33,10 @@ final class KaraokeAudioProcessor {
     private var lowMid: Float = 0
     private var current: Float = 0
     private var mlBlend: Float = 0
+    // Audio-thread fallback clock for taps whose timeRange is invalid or stuck.
+    private var playhead: Double = .nan
+    private var lastReportedStart: Double = .nan
+    private var seenReferenceGeneration = -1
 
     init(reduction: Float) {
         setReduction(reduction)
@@ -35,6 +45,22 @@ final class KaraokeAudioProcessor {
     func setReduction(_ value: Float) {
         let clamped = min(max(value, 0), 1)
         reductionLock.withLock { $0 = clamped }
+    }
+
+    /// Seeds the fallback tap clock when AVFoundation reports no usable asset time range.
+    func setReferenceTime(_ time: TimeInterval) {
+        guard time.isFinite else { return }
+        let clamped = max(0, time)
+        referenceLock.withLock { reference in
+            reference.time = clamped
+            reference.generation &+= 1
+        }
+    }
+
+    /// Short status for Settings: whether the stem is currently matched to playback.
+    var alignmentDescription: String? {
+        guard stemLock.withLock({ $0 }) != nil else { return nil }
+        return aligner.currentAlignment().matched ? "ML vocals ready (aligned)" : "ML vocals ready (aligning...)"
     }
 
     func setVocalStem(_ stem: MappedVocalStem?) {
@@ -110,6 +136,8 @@ final class KaraokeAudioProcessor {
         lowMid = 0
         current = 0
         mlBlend = 0
+        playhead = .nan
+        lastReportedStart = .nan
         prepared = true
         aligner.start(sampleRate: Double(rate))
     }
@@ -119,11 +147,14 @@ final class KaraokeAudioProcessor {
         lowMid = 0
         current = 0
         mlBlend = 0
+        playhead = .nan
+        lastReportedStart = .nan
         aligner.stop()
     }
 
-    fileprivate func process(bufferList: UnsafeMutablePointer<AudioBufferList>, frames: Int, startTime: Double) {
+    fileprivate func process(bufferList: UnsafeMutablePointer<AudioBufferList>, frames: Int, startTime reportedStart: Double) {
         guard prepared, frames > 0, channels >= 2 else { return }
+        let startTime = effectiveStartTime(reported: reportedStart, frames: frames)
         let target = reductionLock.withLock { $0 }
         let stem = stemLock.withLock { $0 }
         let alignment = aligner.currentAlignment()
@@ -147,6 +178,42 @@ final class KaraokeAudioProcessor {
                 alignment: alignment
             )
         }
+    }
+
+    /// Asset time for this buffer. Uses AVFoundation's timeRange when it is valid and advances;
+    /// falls back to a sample-accurate clock (anchored by the player's current time) otherwise.
+    private func effectiveStartTime(reported: Double, frames: Int) -> Double {
+        let frameDuration = Double(frames) / Double(max(sampleRate, 1))
+        let reference = referenceLock.withLock { $0 }
+        var effective: Double?
+        if reported.isFinite {
+            let advanced = !lastReportedStart.isFinite || abs(reported - lastReportedStart) > 1e-6
+            if advanced {
+                effective = reported
+            }
+            lastReportedStart = reported
+        }
+        if effective == nil {
+            if playhead.isFinite, reference.generation == seenReferenceGeneration {
+                effective = playhead
+            } else if reference.time.isFinite {
+                effective = reference.time
+                seenReferenceGeneration = reference.generation
+            } else if playhead.isFinite {
+                effective = playhead
+            } else {
+                effective = 0
+                if reference.generation == 0 {
+                    seenReferenceGeneration = 0
+                }
+            }
+        } else if reference.generation != seenReferenceGeneration {
+            // Keep the reference generation current when the tap's own time range is working.
+            seenReferenceGeneration = reference.generation
+        }
+        let value = effective ?? 0
+        playhead = value + frameDuration
+        return value
     }
 
     private func processPlanar(

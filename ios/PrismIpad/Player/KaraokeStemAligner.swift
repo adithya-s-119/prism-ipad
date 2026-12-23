@@ -46,7 +46,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
 
     private let analysisRate: Double = 8_000
-    private let windowSeconds: Double = 1.5
+    private let windowSeconds: Double = 2.0
     private let maxLagSeconds: Double = 0.15
     private let minCorrelation: Float = 0.15
     private let minEnergy: Float = 1e-6
@@ -225,8 +225,8 @@ final class KaraokeStemAligner: @unchecked Sendable {
         let snapshot = ringLock.withLock { ring -> WindowSnapshot? in
             guard ring.capacity > 0, ring.count > 0 else { return nil }
             let rate = ring.sampleRate
-            let want = min(ring.count, Int(windowSeconds * rate))
-            guard want >= Int(rate) else { return nil }
+            let want = Int(windowSeconds * rate)
+            guard want > 0, ring.count >= want else { return nil }
             let startIndex = (ring.writeIndex - want + ring.capacity) % ring.capacity
             var samples = [Float](repeating: 0, count: want)
             for i in 0..<want {
@@ -285,7 +285,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
             prefix[i + 1] = prefix[i] + stemMono[i] * stemMono[i]
         }
 
-        var bestRho: Float = -1
+        var bestRho: Float?
         var bestOffset = 0
         let step = 2
         let lastOffset = stemCount - musicCount
@@ -307,7 +307,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
                     let stemEnergy = prefix[offset + musicCount] - prefix[offset]
                     if stemEnergy / Float(max(musicCount, 1)) > minEnergy {
                         let rho = dot / sqrt(musicEnergy * stemEnergy + 1e-12)
-                        if rho > bestRho {
+                        if bestRho == nil || rho > (bestRho ?? 0) {
                             bestRho = rho
                             bestOffset = offset
                         }
@@ -315,6 +315,14 @@ final class KaraokeStemAligner: @unchecked Sendable {
                     offset += step
                 }
             }
+        }
+
+        guard let bestRho else {
+            // No usable vocal energy in this window (instrumental break or silence). Keep the
+            // current alignment and lag: Prism leaves Sing on through these stretches instead of
+            // falling back to the centre-channel reduction.
+            markChecked(generation: generation, endTime: endTime)
+            return
         }
 
         let lag = Double(bestOffset - maxLagSamples) / analysisRate
@@ -326,7 +334,8 @@ final class KaraokeStemAligner: @unchecked Sendable {
                 state.matched = true
                 state.lagSeconds = lag
                 state.misses = 0
-            } else if state.matched {
+            } else if state.matched, bestRho >= 0 {
+                // Only a real, non-negative correlation that is too weak counts as a miss.
                 state.misses += 1
                 if state.misses >= 2 {
                     state.matched = false

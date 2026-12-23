@@ -384,6 +384,7 @@ final class PlaybackController {
             toleranceAfter: .zero
         )
         currentTime = clamped
+        karaokeProcessor?.setReferenceTime(clamped)
         updateNowPlayingInfo()
     }
 
@@ -508,6 +509,7 @@ final class PlaybackController {
     private func restartCurrent() {
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         currentTime = 0
+        karaokeProcessor?.setReferenceTime(0)
         activateAudioSession()
         player.play()
         isPlaying = true
@@ -665,6 +667,7 @@ final class PlaybackController {
             cancelKaraokeStem()
         } else if karaokeEnabled {
             installKaraokeTap(on: item)
+            karaokeProcessor?.setReferenceTime(resumeAt ?? 0)
             prepareKaraokeStem(for: currentTrack, stream: stream)
         } else {
             karaokeTap = nil
@@ -982,6 +985,7 @@ final class PlaybackController {
                 installKaraokeTap(on: item)
             } else {
                 karaokeProcessor?.setReduction(karaokeReduction)
+                karaokeProcessor?.setReferenceTime(livePosition)
             }
             if !videoMode {
                 prepareKaraokeStem(for: currentTrack, stream: currentStream)
@@ -1067,6 +1071,7 @@ final class PlaybackController {
         guard let tap = processor.makeTap() else { return }
         karaokeProcessor = processor
         karaokeTap = tap
+        processor.setReferenceTime(livePosition)
         let generation = itemGeneration
         let asset = item.asset
         Task { [weak self, weak item] in
@@ -1419,6 +1424,15 @@ final class PlaybackController {
 
     // MARK: - Observers
 
+    private func refreshKaraokeAlignmentStatus() {
+        guard karaokeEnabled,
+              let status = karaokeStemStatus,
+              status.hasPrefix("ML vocals ready"),
+              let description = karaokeProcessor?.alignmentDescription,
+              description != status else { return }
+        karaokeStemStatus = description
+    }
+
     private func configureTimeObserver() {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
@@ -1431,6 +1445,7 @@ final class PlaybackController {
                 if let item = self.player.currentItem {
                     self.applyItemDuration(for: item, generation: self.itemGeneration)
                 }
+                self.refreshKaraokeAlignmentStatus()
                 if self.isPlaying, abs(self.currentTime - self.lastPersistedPosition) >= 5 {
                     self.persistSession()
                 }
