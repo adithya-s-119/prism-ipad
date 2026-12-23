@@ -745,8 +745,8 @@ struct CassettePlayerView: View {
                 .font(.system(size: 0.85 * u, weight: .semibold, design: .monospaced))
                 .tracking(0.1 * u)
                 .foregroundStyle(Color.black.opacity(0.5))
-            SystemVolumeSlider()
-                .frame(height: 2.4 * u)
+            CassetteVolumeFader(u: u)
+                .frame(height: 3.4 * u)
         }
         .frame(maxWidth: .infinity)
     }
