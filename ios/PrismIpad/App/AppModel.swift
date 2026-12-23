@@ -66,6 +66,7 @@ final class AppModel {
         self.artworkResolver = artworkResolver
 
         let lyricsEnabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
+        player.incognitoMode = UserDefaults.standard.bool(forKey: "incognitoMode")
         player.lyricsEnabled = lyricsEnabled
         player.romanizeLyrics = UserDefaults.standard.bool(forKey: "romanizeLyrics")
         player.karaokeEnabled = UserDefaults.standard.bool(forKey: "karaokeEnabled")
@@ -73,8 +74,11 @@ final class AppModel {
             player.karaokeVocalLevel = min(max(storedVocalLevel, 0), 1)
         }
         player.onTrackStarted = { [weak self] track in
-            self?.library.recordPlay(track)
-            self?.loadArtworkAndPalette(for: track)
+            guard let self else { return }
+            if !self.player.incognitoMode {
+                self.library.recordPlay(track)
+            }
+            self.loadArtworkAndPalette(for: track)
         }
         player.onStateChanged = { [weak self] in
             self?.syncWidget()
@@ -95,10 +99,16 @@ final class AppModel {
             }
         }
         // Restore the last song/queue so the widget can show it and start playback without
-        // opening the app (the widget's AudioPlaybackIntent runs in this process).
-        player.restoreLastSessionIfAvailable()
-        if let restoredTrack = player.currentTrack {
-            loadArtworkAndPalette(for: restoredTrack)
+        // opening the app (the widget's AudioPlaybackIntent runs in this process). Incognito
+        // starts clean: any remembered session is discarded and the widget stays idle.
+        if player.incognitoMode {
+            player.clearPersistedSession()
+            syncWidget()
+        } else {
+            player.restoreLastSessionIfAvailable()
+            if let restoredTrack = player.currentTrack {
+                loadArtworkAndPalette(for: restoredTrack)
+            }
         }
         Task { [client] in
             await client.warmUp()
@@ -241,7 +251,7 @@ final class AppModel {
         let now = Date().timeIntervalSince1970
         let widgetShape = UserDefaults.standard.string(forKey: "widgetShape")
         let widgetLayout = UserDefaults.standard.string(forKey: "widgetLayout")
-        guard let track = player.currentTrack else {
+        guard !player.incognitoMode, let track = player.currentTrack else {
             let idle = PrismNowPlayingSnapshot(
                 trackId: nil,
                 title: "",
@@ -557,6 +567,16 @@ final class AppModel {
     func addTrack(_ track: Track, toRemotePlaylist playlistId: String) async {
         guard isSignedIn else { return }
         try? await client.addToPlaylist(playlistId: playlistId, videoId: track.videoId)
+    }
+
+    // MARK: - Incognito mode
+
+    /// Turns listening privacy on or off. Persisted like the other playback settings, and the
+    /// active player state is kept in sync so plays are neither recorded nor remembered.
+    func setIncognitoMode(_ enabled: Bool) {
+        guard player.incognitoMode != enabled else { return }
+        UserDefaults.standard.set(enabled, forKey: "incognitoMode")
+        player.setIncognitoMode(enabled)
     }
 
     // MARK: - Library bookkeeping

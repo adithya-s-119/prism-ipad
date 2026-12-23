@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage("reduceMotion") private var reduceMotion = false
     @AppStorage("showHomeHistory") private var showHomeHistory = true
     @AppStorage("autoplayEnabled") private var autoplayEnabled = true
+    @AppStorage("incognitoMode") private var incognitoMode = false
     @AppStorage("lyricsOffsetMs") private var lyricsOffsetMs = 0.0
     @AppStorage("accentColorName") private var accentColorName = "Purple"
     @AppStorage("contentLanguage") private var contentLanguage = "en"
@@ -88,6 +89,9 @@ struct SettingsView: View {
         }
         .onChange(of: karaokeVocalLevel) { _, level in
             model.player.setKaraokeVocalLevel(level)
+        }
+        .onChange(of: incognitoMode) { _, enabled in
+            model.setIncognitoMode(enabled)
         }
         .onChange(of: widgetShape) { _, _ in
             model.syncWidget()
@@ -422,6 +426,10 @@ struct SettingsView: View {
 
     private var playbackCard: some View {
         card("Playback") {
+            Toggle("Incognito mode", isOn: $incognitoMode)
+            Text("Stops recording plays in Recently Played and Replay (your existing history is kept), clears the saved last song and keeps the widget idle, and makes Autoplay use YouTube Music's radio for the current song without your listening profile. Likes and playlists are unchanged. You can also toggle it from the player's \u{22EF} menu.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Audio quality")
                     .font(.subheadline)

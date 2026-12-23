@@ -100,10 +100,18 @@ struct MiniPlayerBar: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         } else {
-            Text(track.artist)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(track.artist)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if model.player.incognitoMode {
+                    Image(systemName: "eyeglasses")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                        .accessibilityLabel("Incognito mode is on")
+                }
+            }
         }
     }
 

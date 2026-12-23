@@ -14,19 +14,26 @@ extension AppModel {
         continuation: String?
     ) async -> (tracks: [Track], continuation: String?) {
         let snapshot = library.snapshot
+        let incognito = player.incognitoMode
         let now = Date().timeIntervalSince1970
         var heardLately = Set<String>()
-        for (id, times) in snapshot.playLog where times.contains(where: { $0 <= now && now - $0 < AutoplayMixer.radioRest }) {
-            heardLately.insert(id)
+        if !incognito {
+            for (id, times) in snapshot.playLog where times.contains(where: { $0 <= now && now - $0 < AutoplayMixer.radioRest }) {
+                heardLately.insert(id)
+            }
         }
         // YouTube Music's radio station for the seed, reading the next page with the token.
         var radio = (try? await client.radio(videoId: seed.videoId, continuation: continuation)) ?? RadioQueue()
         if radio.tracks.isEmpty, continuation != nil {
             radio = (try? await client.radio(videoId: seed.videoId)) ?? RadioQueue()
         }
-        let picks = ownRadioPicks(recentSeeds: recentSeeds, inQueue: inQueue, snapshot: snapshot, now: now)
+        // Incognito keeps local likes/history/play counts out of recommendations and relies on
+        // YouTube Music's radio for the seed alone.
+        let picks: [AutoplayPick] = incognito
+            ? []
+            : ownRadioPicks(recentSeeds: recentSeeds, inQueue: inQueue, snapshot: snapshot, now: now)
         let own: [Track]
-        if songRadio {
+        if songRadio || incognito {
             // A song radio (Quick picks, Radio) is YouTube's station on its own, as in Prism.
             own = []
         } else {

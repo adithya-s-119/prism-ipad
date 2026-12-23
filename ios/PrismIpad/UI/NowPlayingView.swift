@@ -206,7 +206,7 @@ struct NowPlayingView: View {
     private var topBar: some View {
         ZStack {
             skinPicker
-            HStack {
+            HStack(spacing: 8) {
                 Button {
                     dismiss()
                 } label: {
@@ -219,6 +219,9 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
+                if model.player.incognitoMode {
+                    incognitoBadge
+                }
                 Spacer(minLength: 8)
                 Button {
                     showImmersive = true
@@ -276,6 +279,16 @@ struct NowPlayingView: View {
         if skin == .nothing { return Color.white.opacity(0.9) }
         if skin == .cassette { return Color.white.opacity(0.92) }
         return Color.primary.opacity(0.9)
+    }
+
+    private var incognitoBadge: some View {
+        Image(systemName: "eyeglasses")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(topBarIconColor)
+            .frame(width: 40, height: 40)
+            .background { backButtonBackground }
+            .contentShape(Circle())
+            .accessibilityLabel("Incognito mode is on")
     }
 
     @ViewBuilder
@@ -1332,6 +1345,14 @@ struct NowPlayingView: View {
                 )
             }
             .disabled(model.player.videoLoading || (model.player.videoUnavailable && !model.player.videoMode))
+            Button {
+                model.setIncognitoMode(!model.player.incognitoMode)
+            } label: {
+                Label(
+                    model.player.incognitoMode ? "Turn Incognito Off" : "Incognito Mode",
+                    systemImage: "eyeglasses"
+                )
+            }
             Menu {
                 Button("Off") { model.player.cancelSleepTimer() }
                 Button("15 Minutes") { model.player.startSleepTimer(minutes: 15) }

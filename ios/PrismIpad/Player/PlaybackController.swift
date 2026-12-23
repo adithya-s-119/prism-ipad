@@ -26,6 +26,9 @@ final class PlaybackController {
     private(set) var stopAfterCurrentTrack = false
     var errorMessage: String?
     var lyricsEnabled = true
+    /// When on, listening is not remembered: plays are not added to history/Replay, the last
+    /// playback session is not saved, and the widget stays idle.
+    var incognitoMode = false
     /// Karaoke / Sing-style vocal reduction: centre-panned vocals are turned down by
     /// `1 - karaokeVocalLevel`; 0 leaves the original mix untouched.
     var karaokeEnabled = false
@@ -172,6 +175,7 @@ final class PlaybackController {
     /// Saves the current song, queue and position so the widget can retain "last now playing"
     /// and start playback from the widget after the app was closed.
     func persistSession() {
+        guard !incognitoMode else { return }
         guard let track = currentTrack, !queue.tracks.isEmpty else { return }
         let session = SavedPlaybackSession(
             track: track,
@@ -186,9 +190,28 @@ final class PlaybackController {
         lastPersistedPosition = currentTime
     }
 
+    /// Forgets the remembered last song/queue (used when Incognito mode is turned on).
+    func clearPersistedSession() {
+        UserDefaults.standard.removeObject(forKey: Self.lastSessionKey)
+        lastPersistedPosition = 0
+    }
+
+    /// Toggles Incognito mode at runtime. Turning it on forgets the saved session (and the
+    /// state change refreshes the widget, which goes idle); turning it off resumes remembering
+    /// the current song so the widget and next launch can restore it.
+    func setIncognitoMode(_ enabled: Bool) {
+        guard incognitoMode != enabled else { return }
+        incognitoMode = enabled
+        if enabled {
+            clearPersistedSession()
+        }
+        updateNowPlayingInfo()
+    }
+
     /// Loads the last saved song/queue paused, so the widget can show it and its playback
     /// controls can resolve and start it without opening the app UI.
     func restoreLastSessionIfAvailable() {
+        guard !incognitoMode else { return }
         guard currentTrack == nil, queue.tracks.isEmpty else { return }
         if let data = UserDefaults.standard.data(forKey: Self.lastSessionKey),
            let saved = try? JSONDecoder().decode(SavedPlaybackSession.self, from: data),
