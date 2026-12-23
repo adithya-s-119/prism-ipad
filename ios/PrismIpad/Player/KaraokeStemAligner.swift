@@ -336,8 +336,9 @@ final class KaraokeStemAligner: @unchecked Sendable {
                 state.misses = 0
             } else if state.matched, bestRho >= 0 {
                 // Only a real, non-negative correlation that is too weak counts as a miss.
+                // Keep ML through short weak-correlation dips; fall back only if it persists.
                 state.misses += 1
-                if state.misses >= 2 {
+                if state.misses >= 4 {
                     state.matched = false
                     state.lagSeconds = 0
                     state.misses = 0
