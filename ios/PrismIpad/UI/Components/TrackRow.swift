@@ -6,6 +6,8 @@ struct TrackRow: View {
     let track: Track
     let tracks: [Track]
     var showArtwork: Bool = true
+    @State private var showNewPlaylist = false
+    @State private var newPlaylistName = ""
 
     var body: some View {
         HStack(spacing: 12) {
@@ -68,29 +70,9 @@ struct TrackRow: View {
             } label: {
                 Label("Add to Queue", systemImage: "plus.circle")
             }
-            if !localPlaylists.isEmpty || !remotePlaylists.isEmpty {
-                Menu {
-                    if !localPlaylists.isEmpty {
-                        Section("This iPad") {
-                            ForEach(localPlaylists) { playlist in
-                                Button(playlist.name) {
-                                    model.addTrack(track, toLocalPlaylist: playlist.id)
-                                }
-                            }
-                        }
-                    }
-                    if !remotePlaylists.isEmpty {
-                        Section("YouTube Music") {
-                            ForEach(remotePlaylists) { playlist in
-                                Button(playlist.title) {
-                                    Task { await model.addTrack(track, toRemotePlaylist: playlist.id) }
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Add to Playlist", systemImage: "text.badge.plus")
-                }
+            AddToPlaylistMenu(track: track) {
+                newPlaylistName = ""
+                showNewPlaylist = true
             }
             if let url = URL(string: "https://music.youtube.com/watch?v=\(track.videoId)") {
                 ShareLink(item: url) {
@@ -98,20 +80,25 @@ struct TrackRow: View {
                 }
             }
         }
+        .alert("New Playlist", isPresented: $showNewPlaylist) {
+            TextField("Playlist name", text: $newPlaylistName)
+            Button("Create") {
+                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+                newPlaylistName = ""
+                guard !name.isEmpty else { return }
+                model.createLocalPlaylist(named: name, adding: track)
+            }
+            Button("Cancel", role: .cancel) {
+                newPlaylistName = ""
+            }
+        } message: {
+            Text("Create a playlist with this song.")
+        }
     }
 
     private var isLiked: Bool {
         _ = model.libraryRevision
         return model.library.isLiked(track.videoId)
-    }
-
-    private var localPlaylists: [LocalPlaylist] {
-        _ = model.libraryRevision
-        return model.library.snapshot.playlists
-    }
-
-    private var remotePlaylists: [PlaylistSummary] {
-        model.remotePlaylists
     }
 
     static func format(_ seconds: Int) -> String {

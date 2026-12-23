@@ -482,6 +482,29 @@ final class AppModel {
         return playlist
     }
 
+    /// Creates a new playlist that already contains `track`. When signed in, the mirrored
+    /// YouTube Music playlist is created with the track in it too, avoiding the race where the
+    /// remote playlist id has not arrived yet.
+    @discardableResult
+    func createLocalPlaylist(named name: String, adding track: Track) -> LocalPlaylist {
+        let playlist = library.createPlaylist(named: name)
+        library.add(track, toPlaylist: playlist.id)
+        libraryRevision &+= 1
+        if isSignedIn {
+            let localId = playlist.id
+            let title = playlist.name
+            let videoId = track.videoId
+            Task { [weak self] in
+                guard let self else { return }
+                if let remoteId = try? await self.client.createPlaylist(title: title, videoIds: [videoId]) {
+                    self.library.linkPlaylist(localId, remoteId: "VL" + remoteId)
+                    self.libraryRevision &+= 1
+                }
+            }
+        }
+        return playlist
+    }
+
     func addTrack(_ track: Track, toLocalPlaylist id: UUID) {
         library.add(track, toPlaylist: id)
         libraryRevision &+= 1

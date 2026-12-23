@@ -27,6 +27,9 @@ struct NowPlayingView: View {
     @State private var showImmersive = false
     @State private var videoFill = false
     @State private var showFullscreenVideo = false
+    @State private var showNewPlaylist = false
+    @State private var newPlaylistName = ""
+    @State private var pendingPlaylistTrack: Track?
 
     private var skin: PlayerSkin {
         PlayerSkin(rawValue: playerSkin) ?? .apple
@@ -92,6 +95,23 @@ struct NowPlayingView: View {
         }
         .onChange(of: model.player.videoMode) { _, isVideo in
             if !isVideo { showFullscreenVideo = false }
+        }
+        .alert("New Playlist", isPresented: $showNewPlaylist) {
+            TextField("Playlist name", text: $newPlaylistName)
+            Button("Create") {
+                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+                newPlaylistName = ""
+                if !name.isEmpty, let track = pendingPlaylistTrack {
+                    model.createLocalPlaylist(named: name, adding: track)
+                }
+                pendingPlaylistTrack = nil
+            }
+            Button("Cancel", role: .cancel) {
+                newPlaylistName = ""
+                pendingPlaylistTrack = nil
+            }
+        } message: {
+            Text("Create a playlist with this song.")
         }
     }
 
@@ -1292,6 +1312,11 @@ struct NowPlayingView: View {
                 model.player.enqueue(track)
             } label: {
                 Label("Add to Queue", systemImage: "plus.circle")
+            }
+            AddToPlaylistMenu(track: track) {
+                pendingPlaylistTrack = track
+                newPlaylistName = ""
+                showNewPlaylist = true
             }
             if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.videoId)") {
                 ShareLink(item: shareURL) {
