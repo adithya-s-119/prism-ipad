@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import MediaPlayer
 import QuartzCore
 import SwiftUI
@@ -157,7 +158,6 @@ struct CassetteVolumeFader: View {
             let centerY = size.height * 0.60
             let slotHeight = max(min(size.height * 0.18, 0.62 * u), 3.5)
             let tickTop = max(0.16 * u, 1.5)
-            let tickBottom = max(0.36 * u, 3.2)
             let majorHeight = max(0.62 * u, 5.5)
             let minorHeight = max(0.40 * u, 3.5)
             let plateRadius = max(min(0.48 * u, size.height * 0.24), 3)
@@ -294,7 +294,7 @@ struct CassetteVolumeFader: View {
                         controller.isDragging = false
                     }
             )
-            .accessibilityElement()
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Volume")
             .accessibilityValue("\(Int((controller.volume * 100).rounded()))%")
             .accessibilityAdjustableAction { direction in
