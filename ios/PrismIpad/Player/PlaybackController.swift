@@ -202,10 +202,16 @@ final class PlaybackController {
     func setIncognitoMode(_ enabled: Bool) {
         guard incognitoMode != enabled else { return }
         incognitoMode = enabled
+        // Drop any radio batch prefetched under the previous privacy mode so profile-based
+        // picks cannot leak into an incognito queue (or stay missing after turning it off).
+        prefetchedRadio = nil
+        radioPrefetchTask?.cancel()
+        radioPrefetchTask = nil
         if enabled {
             clearPersistedSession()
         }
         updateNowPlayingInfo()
+        prefetchRadioIfNeeded()
     }
 
     /// Loads the last saved song/queue paused, so the widget can show it and its playback
