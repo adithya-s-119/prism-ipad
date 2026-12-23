@@ -325,6 +325,8 @@ final class KaraokeStemAligner: @unchecked Sendable {
             return
         }
 
+        let bestStemEnergy = prefix[bestOffset + musicCount] - prefix[bestOffset]
+        let stemEnergyRatio = bestStemEnergy / max(musicEnergy, 1e-12)
         let lag = Double(bestOffset - maxLagSamples) / analysisRate
         let matched = bestRho >= minCorrelation
         stateLock.withLock { state in
@@ -335,12 +337,16 @@ final class KaraokeStemAligner: @unchecked Sendable {
                 state.lagSeconds = lag
                 state.misses = 0
             } else if state.matched, bestRho >= 0 {
-                // Only a real, non-negative correlation that is too weak counts as a miss.
-                // Keep ML through short weak-correlation dips; fall back only if it persists.
-                state.misses += 1
-                if state.misses >= 4 {
-                    state.matched = false
-                    state.lagSeconds = 0
+                // Only count a genuinely weak match while vocals are actually present; a quiet
+                // stem in an instrumental does not mean the alignment was lost.
+                if stemEnergyRatio > 0.03 {
+                    state.misses += 1
+                    if state.misses >= 4 {
+                        state.matched = false
+                        state.lagSeconds = 0
+                        state.misses = 0
+                    }
+                } else {
                     state.misses = 0
                 }
             }
@@ -351,6 +357,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
         stateLock.withLock { state in
             guard state.stemGeneration == generation else { return }
             state.lastCheckedEndTime = endTime
+            state.misses = 0
         }
     }
 }
