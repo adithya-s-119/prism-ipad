@@ -155,6 +155,7 @@ enum KaraokeStemResult: Sendable {
 /// Memory-mapped 16-bit stereo 44.1 kHz vocal stem. Read-only and safe to share with the audio tap.
 final class MappedVocalStem: @unchecked Sendable {
     private let pointer: UnsafeMutableRawPointer
+    private let samples: UnsafePointer<Int16>
     let frameCount: Int
 
     init?(url: URL) {
@@ -177,6 +178,7 @@ final class MappedVocalStem: @unchecked Sendable {
         }
         close(fd)
         pointer = mapped
+        samples = UnsafePointer(mapped.assumingMemoryBound(to: Int16.self))
         frameCount = size / 4
     }
 
@@ -191,21 +193,34 @@ final class MappedVocalStem: @unchecked Sendable {
         guard maxIndex >= 0 else { return (0, 0) }
         if frame >= Double(frameCount) { return (0, 0) }
         if frame >= Double(maxIndex) {
-            let pair = pair(at: maxIndex)
-            return pair
+            let left = Float(samples[maxIndex * 2]) * (1.0 / 32_768.0)
+            let right = Float(samples[maxIndex * 2 + 1]) * (1.0 / 32_768.0)
+            return (left, right)
         }
         let index = Int(frame)
         let fraction = Float(frame - Double(index))
-        let a = pair(at: index)
-        let b = pair(at: index + 1)
-        return (a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction)
+        let l0 = Float(samples[index * 2])
+        let r0 = Float(samples[index * 2 + 1])
+        let l1 = Float(samples[(index + 1) * 2])
+        let r1 = Float(samples[(index + 1) * 2 + 1])
+        let scale = 1.0 / 32_768.0
+        return ((l0 + (l1 - l0) * fraction) * scale, (r0 + (r1 - r0) * fraction) * scale)
     }
 
-    private func pair(at index: Int) -> (Float, Float) {
-        let samples = pointer.assumingMemoryBound(to: Int16.self)
-        let left = Float(samples[index * 2]) / 32_768.0
-        let right = Float(samples[index * 2 + 1]) / 32_768.0
-        return (left, right)
+    /// Mono (left + right) / 2 vocal sample, used by the sample-accurate aligner.
+    func sampleMono(atFrame frame: Double) -> Float {
+        guard frame.isFinite, frame >= 0 else { return 0 }
+        let maxIndex = frameCount - 1
+        guard maxIndex >= 0 else { return 0 }
+        if frame >= Double(frameCount) { return 0 }
+        if frame >= Double(maxIndex) {
+            return (Float(samples[maxIndex * 2]) + Float(samples[maxIndex * 2 + 1])) * (1.0 / 65_536.0)
+        }
+        let index = Int(frame)
+        let fraction = Float(frame - Double(index))
+        let a = Float(samples[index * 2]) + Float(samples[index * 2 + 1])
+        let b = Float(samples[(index + 1) * 2]) + Float(samples[(index + 1) * 2 + 1])
+        return (a + (b - a) * fraction) * (1.0 / 65_536.0)
     }
 }
 

@@ -49,7 +49,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
 
     private let analysisRate: Double = 8_000
     private let windowSeconds: Double = 2.0
-    private let maxLagSeconds: Double = 0.15
+    private let maxLagSeconds: Double = 0.4
     private let minCorrelation: Float = 0.15
     private let minEnergy: Float = 1e-6
 
@@ -311,8 +311,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
         var stemMono = [Float](repeating: 0, count: stemCount)
         for i in 0..<stemCount {
             let time = stemStart + Double(i) / analysisRate
-            let pair = stem.sample(atFrame: time * stemRate)
-            stemMono[i] = (pair.0 + pair.1) * 0.5
+            stemMono[i] = stem.sampleMono(atFrame: time * stemRate)
         }
 
         var musicEnergy: Float = 0
@@ -369,8 +368,14 @@ final class KaraokeStemAligner: @unchecked Sendable {
 
         let bestStemEnergy = prefix[bestOffset + musicCount] - prefix[bestOffset]
         let stemEnergyRatio = bestStemEnergy / max(musicEnergy, 1e-12)
-        let lag = Double(bestOffset - maxLagSamples) / analysisRate
+        let coarseLag = Double(bestOffset - maxLagSamples) / analysisRate
         let matched = bestRho >= minCorrelation
+        // The 8 kHz coarse search resolves lag only to 0.25 ms (about 11 samples at
+        // 44.1 kHz); subtracting a vocal stem at that offset comb-filters the voice. Refine to
+        // near sample accuracy at the playback rate before subtracting.
+        let lag = matched
+            ? refineLag(stem: stem, window: window, windowStart: windowStart, windowRate: windowRate, coarseLag: coarseLag)
+            : coarseLag
         stateLock.withLock { state in
             guard state.stemGeneration == generation else { return }
             state.lastCheckedEndTime = endTime
@@ -393,6 +398,67 @@ final class KaraokeStemAligner: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Sample-accurate refinement around the coarse 8 kHz peak: correlate the last half second
+    /// of playback audio (at its full sample rate) with the stem at 1/8-stem-sample steps over
+    /// the coarse search's worst-case rounding, then interpolate the correlation peak.
+    private func refineLag(
+        stem: MappedVocalStem,
+        window: [Float],
+        windowStart: Double,
+        windowRate: Double,
+        coarseLag: Double
+    ) -> Double {
+        let fineCount = min(window.count, Int(windowRate * 0.5))
+        guard fineCount > 256 else { return coarseLag }
+        let startIndex = window.count - fineCount
+        let musicTimeStart = windowStart + Double(startIndex) / windowRate
+        var musicEnergy: Float = 0
+        for i in 0..<fineCount {
+            let value = window[startIndex + i]
+            musicEnergy += value * value
+        }
+        guard musicEnergy > 1e-8 else { return coarseLag }
+        let stemRate = KaraokeStemSeparator.rate
+        let fineRange = 0.00016 // covers the coarse step's +/- 0.125 ms rounding
+        let steps = max(2, Int((2 * fineRange) * stemRate * 8))
+        let stepSize = (2 * fineRange) / Double(steps)
+        let frameStep = stemRate / windowRate
+        var rhos = [Float](repeating: -2, count: steps + 1)
+        var bestIndex = 0
+        var bestRho: Float = -2
+        for stepIndex in 0...steps {
+            let lag = coarseLag - fineRange + Double(stepIndex) * stepSize
+            var frame = (musicTimeStart + lag) * stemRate
+            var dot: Float = 0
+            var stemEnergy: Float = 0
+            for i in 0..<fineCount {
+                let vocal = stem.sampleMono(atFrame: frame)
+                let music = window[startIndex + i]
+                dot += music * vocal
+                stemEnergy += vocal * vocal
+                frame += frameStep
+            }
+            let rho = dot / sqrt(musicEnergy * stemEnergy + 1e-12)
+            rhos[stepIndex] = rho
+            if rho > bestRho {
+                bestRho = rho
+                bestIndex = stepIndex
+            }
+        }
+        var refined = coarseLag - fineRange + Double(bestIndex) * stepSize
+        if bestIndex > 0, bestIndex < steps {
+            let y0 = rhos[bestIndex - 1]
+            let y1 = rhos[bestIndex]
+            let y2 = rhos[bestIndex + 1]
+            let denom = y0 - 2 * y1 + y2
+            if abs(denom) > 1e-7 {
+                let shift = max(-1, min(1, 0.5 * (y0 - y2) / denom))
+                refined += Double(shift) * stepSize
+            }
+        }
+        return refined
     }
 
     private func markChecked(generation: Int, endTime: Double) {
