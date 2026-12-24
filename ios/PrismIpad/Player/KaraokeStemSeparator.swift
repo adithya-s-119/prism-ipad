@@ -203,8 +203,10 @@ final class MappedVocalStem: @unchecked Sendable {
         let r0 = Float(samples[index * 2 + 1])
         let l1 = Float(samples[(index + 1) * 2])
         let r1 = Float(samples[(index + 1) * 2 + 1])
-        let scale = 1.0 / 32_768.0
-        return ((l0 + (l1 - l0) * fraction) * scale, (r0 + (r1 - r0) * fraction) * scale)
+        let scale: Float = 1.0 / 32_768.0
+        let left = (l0 + (l1 - l0) * fraction) * scale
+        let right = (r0 + (r1 - r0) * fraction) * scale
+        return (left, right)
     }
 
     /// Mono (left + right) / 2 vocal sample, used by the sample-accurate aligner.
@@ -213,14 +215,15 @@ final class MappedVocalStem: @unchecked Sendable {
         let maxIndex = frameCount - 1
         guard maxIndex >= 0 else { return 0 }
         if frame >= Double(frameCount) { return 0 }
+        let scale: Float = 1.0 / 65_536.0
         if frame >= Double(maxIndex) {
-            return (Float(samples[maxIndex * 2]) + Float(samples[maxIndex * 2 + 1])) * (1.0 / 65_536.0)
+            return (Float(samples[maxIndex * 2]) + Float(samples[maxIndex * 2 + 1])) * scale
         }
         let index = Int(frame)
         let fraction = Float(frame - Double(index))
         let a = Float(samples[index * 2]) + Float(samples[index * 2 + 1])
         let b = Float(samples[(index + 1) * 2]) + Float(samples[(index + 1) * 2 + 1])
-        return (a + (b - a) * fraction) * (1.0 / 65_536.0)
+        return (a + (b - a) * fraction) * scale
     }
 }
 
