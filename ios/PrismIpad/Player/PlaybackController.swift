@@ -29,10 +29,10 @@ final class PlaybackController {
     /// When on, listening is not remembered: plays are not added to history/Replay, the last
     /// playback session is not saved, and the widget stays idle.
     var incognitoMode = false
-    /// Karaoke / Sing-style vocal reduction: centre-panned vocals are turned down by
-    /// `1 - karaokeVocalLevel`; 0 leaves the original mix untouched.
+    /// Karaoke / Sing-style vocal removal: the aligned vocal stem is subtracted by
+    /// `1 - karaokeVocalLevel`. 0 (0%) removes the lead vocal; 1 (100%) leaves the original.
     var karaokeEnabled = false
-    var karaokeVocalLevel: Double = 0.15
+    var karaokeVocalLevel: Double = 0.0
     /// Status of the Spleeter ML vocal separation for the current song, shown in Settings.
     private(set) var karaokeStemStatus: String?
     /// True while the music video is playing instead of the song's audio track.
@@ -90,6 +90,12 @@ final class PlaybackController {
     @ObservationIgnored private var karaokeStemTask: Task<Void, Never>?
     @ObservationIgnored private var karaokeStemTrackId: String?
     @ObservationIgnored private var loadedVocalStem: MappedVocalStem?
+    @ObservationIgnored private var loadedStemKind: KaraokeStemKind?
+
+    private enum KaraokeStemKind: Equatable {
+        case quick
+        case full
+    }
     @ObservationIgnored private var nowPlayingArtworkKey: String?
     @ObservationIgnored private var nowPlayingArtwork: MPMediaItemArtwork?
     @ObservationIgnored private var nowPlayingArtworkToken = 0
@@ -1034,55 +1040,109 @@ final class PlaybackController {
         karaokeProcessor?.setReduction(karaokeReduction)
     }
 
-    /// Starts (or reuses) Spleeter ML vocal separation for the current song. Until the stem is
-    /// ready, the tap's quick centre-channel reduction keeps karaoke working; once ready, the
-    /// ML vocal stem is subtracted instead.
+    /// Starts (or reuses) vocal separation for the current song: a quick spectral centre stem
+    /// first (Prism's quick way, ready in seconds), then the full Spleeter ML stem which
+    /// replaces it with the alignment kept. Nothing is subtracted until a stem is aligned, so
+    /// the audio stays untouched instead of using the old harsh centre filter.
     private func prepareKaraokeStem(for track: Track?, stream: ResolvedStream?) {
         guard karaokeEnabled, !videoMode, let track, let stream else {
             cancelKaraokeStem()
             return
         }
         let videoId = track.videoId
-        if karaokeStemTrackId == videoId, karaokeStemTask != nil {
-            return
+        if karaokeStemTrackId == videoId {
+            if let stem = loadedVocalStem {
+                // A new tap (attach/retry) needs the already-loaded stem put back on it.
+                karaokeProcessor?.setVocalStem(stem)
+            }
+            if karaokeStemTask != nil { return }
         }
         karaokeStemTask?.cancel()
         karaokeStemTask = nil
         karaokeStemTrackId = nil
         loadedVocalStem = nil
+        loadedStemKind = nil
         karaokeProcessor?.setVocalStem(nil)
-        let existingURL = KaraokeStemSeparator.stemURL(for: videoId)
-        if let stem = MappedVocalStem(url: existingURL) {
+        let fullURL = KaraokeStemSeparator.stemURL(for: videoId)
+        if let stem = MappedVocalStem(url: fullURL) {
             loadedVocalStem = stem
+            loadedStemKind = .full
             karaokeProcessor?.setVocalStem(stem)
             karaokeStemStatus = "ML vocals ready"
             return
         }
+        let quickURL = KaraokeStemSeparator.quickStemURL(for: videoId)
+        if let quick = MappedVocalStem(url: quickURL) {
+            loadedVocalStem = quick
+            loadedStemKind = .quick
+            karaokeProcessor?.setVocalStem(quick)
+            karaokeStemStatus = "Quick vocals active \u{00B7} preparing ML..."
+        } else {
+            karaokeStemStatus = "Preparing karaoke vocals... 0%"
+        }
         karaokeStemTrackId = videoId
-        karaokeStemStatus = "Preparing ML vocals... 0%"
         karaokeStemTask = Task { [weak self] in
-            let result = await KaraokeStemSeparator.separate(stream: stream, videoId: videoId) { [weak self] (progress: Double) in
-                let percent = Int((progress * 100).rounded())
-                Task { @MainActor in
-                    guard let self, self.karaokeStemTrackId == videoId else { return }
-                    self.karaokeStemStatus = "Preparing ML vocals... \(percent)%"
+            let result = await KaraokeStemSeparator.separate(
+                stream: stream,
+                videoId: videoId,
+                progress: { [weak self] (progress: Double) in
+                    let percent = Int((progress * 100).rounded())
+                    Task { @MainActor in
+                        guard let self, self.karaokeStemTrackId == videoId else { return }
+                        switch self.loadedStemKind {
+                        case .some(.quick):
+                            self.karaokeStemStatus = "Quick vocals active \u{00B7} preparing ML... \(percent)%"
+                        case .some(.full):
+                            break
+                        case .none:
+                            self.karaokeStemStatus = "Preparing karaoke vocals... \(percent)%"
+                        }
+                    }
+                },
+                onQuickStem: { [weak self] url in
+                    Task { @MainActor in
+                        guard let self,
+                              self.karaokeEnabled,
+                              self.currentTrack?.videoId == videoId,
+                              self.karaokeStemTrackId == videoId else { return }
+                        guard self.loadedStemKind == nil,
+                              let stem = MappedVocalStem(url: url) else { return }
+                        self.loadedVocalStem = stem
+                        self.loadedStemKind = .quick
+                        self.karaokeProcessor?.setVocalStem(stem)
+                        self.karaokeStemStatus = "Quick vocals active \u{00B7} preparing ML..."
+                    }
                 }
-            }
+            )
             guard !Task.isCancelled, let self else { return }
-            guard self.karaokeEnabled, self.currentTrack?.videoId == videoId else { return }
+            guard self.karaokeEnabled,
+                  self.currentTrack?.videoId == videoId,
+                  self.karaokeStemTrackId == videoId else { return }
             switch result {
             case .success(let url):
                 if let stem = MappedVocalStem(url: url) {
+                    let keepAlignment = self.loadedStemKind == .quick
                     self.loadedVocalStem = stem
-                    self.karaokeProcessor?.setVocalStem(stem)
+                    self.loadedStemKind = .full
+                    self.karaokeProcessor?.setVocalStem(stem, keepAlignment: keepAlignment)
                     self.karaokeStemStatus = "ML vocals ready"
                 } else {
-                    self.karaokeStemStatus = "Couldn't load the separated vocals"
+                    self.karaokeStemTask = nil
+                    self.karaokeStemTrackId = nil
+                    if self.loadedStemKind == .quick {
+                        self.karaokeStemStatus = "Quick vocals active (couldn't load ML stem)"
+                    } else {
+                        self.karaokeStemStatus = "Couldn't load the separated vocals"
+                    }
                 }
             case .failure(let message):
                 self.karaokeStemTask = nil
                 self.karaokeStemTrackId = nil
-                self.karaokeStemStatus = "ML separation failed: \(message)"
+                if self.loadedStemKind == .quick {
+                    self.karaokeStemStatus = "Quick vocals active (ML failed: \(message))"
+                } else {
+                    self.karaokeStemStatus = "Karaoke separation failed: \(message)"
+                }
             }
         }
     }
@@ -1092,6 +1152,7 @@ final class PlaybackController {
         karaokeStemTask = nil
         karaokeStemTrackId = nil
         loadedVocalStem = nil
+        loadedStemKind = nil
         karaokeProcessor?.setVocalStem(nil)
         karaokeStemStatus = nil
     }

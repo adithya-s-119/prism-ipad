@@ -28,6 +28,8 @@ final class KaraokeStemAligner: @unchecked Sendable {
         var lagSeconds: Double = 0
         var misses = 0
         var lastCheckedEndTime: Double = .nan
+        var lastCheckWall: Double = 0
+        var recheckRequested = true
         var stemGeneration = 0
     }
 
@@ -88,15 +90,37 @@ final class KaraokeStemAligner: @unchecked Sendable {
         stateLock.withLock { $0 = State() }
     }
 
-    func setStem(_ stem: MappedVocalStem?) {
+    /// Sets the vocal stem being aligned against playback. `keepAlignment` swaps between the
+    /// quick and full stems of the same song, which are sample-aligned to each other, without
+    /// dropping the already-found lag.
+    func setStem(_ stem: MappedVocalStem?, keepAlignment: Bool = false) {
         stemLock.withLock { $0 = stem }
         stateLock.withLock { state in
-            state.matched = false
-            state.lagSeconds = 0
-            state.misses = 0
-            state.lastCheckedEndTime = .nan
             state.stemGeneration &+= 1
+            state.lastCheckedEndTime = .nan
+            if keepAlignment {
+                state.misses = 0
+            } else {
+                state.matched = false
+                state.lagSeconds = 0
+                state.misses = 0
+                state.lastCheckWall = 0
+                state.recheckRequested = true
+            }
         }
+    }
+
+    /// Asks the aligner to verify the lag as soon as a full window is available again (after a
+    /// seek or restart), without dropping a working alignment in the meantime.
+    func requestRecheck() {
+        // Drop the old playback window as well, so a seek is re-aligned from audio after the
+        // seek rather than from the previous position.
+        ringLock.withLock { ring in
+            ring.count = 0
+            ring.writeIndex = 0
+            ring.nextTime = .nan
+        }
+        stateLock.withLock { $0.recheckRequested = true }
     }
 
     func currentAlignment() -> KaraokeStemAlignment {
@@ -222,6 +246,13 @@ final class KaraokeStemAligner: @unchecked Sendable {
             return
         }
 
+        let now = Date().timeIntervalSinceReferenceDate
+        let skip = stateLock.withLock { state -> Bool in
+            guard state.stemGeneration == generation else { return true }
+            return state.matched && !state.recheckRequested && now - state.lastCheckWall < 20
+        }
+        if skip { return }
+
         let snapshot = ringLock.withLock { ring -> WindowSnapshot? in
             guard ring.capacity > 0, ring.count > 0 else { return nil }
             let rate = ring.sampleRate
@@ -250,6 +281,17 @@ final class KaraokeStemAligner: @unchecked Sendable {
             state.stemGeneration == generation && state.lastCheckedEndTime == endTime
         }
         if alreadyChecked { return }
+
+        let proceed = stateLock.withLock { state -> Bool in
+            guard state.stemGeneration == generation else { return false }
+            if state.matched, !state.recheckRequested, now - state.lastCheckWall < 20 {
+                return false
+            }
+            state.lastCheckWall = now
+            state.recheckRequested = false
+            return true
+        }
+        if !proceed { return }
 
         let musicCount = Int(Double(window.count) / windowRate * analysisRate)
         guard musicCount > Int(analysisRate * 0.5) else { return }

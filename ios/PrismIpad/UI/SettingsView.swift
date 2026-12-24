@@ -9,7 +9,7 @@ struct SettingsView: View {
     @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
     @AppStorage("playerSkin") private var playerSkin = PlayerSkin.apple.rawValue
     @AppStorage("karaokeEnabled") private var karaokeEnabled = false
-    @AppStorage("karaokeVocalLevel") private var karaokeVocalLevel = 0.15
+    @AppStorage("karaokeVocalLevel") private var karaokeVocalLevel = 0.0
     @AppStorage("kineticStyle") private var kineticStyle = KineticStyleChoice.auto.rawValue
     @AppStorage("kineticMotionLevel") private var kineticMotionLevel = "calm"
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
@@ -491,7 +491,7 @@ struct SettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                Text("Uses Spleeter ML vocal separation (Prism's Sing): the song's vocals are separated on-device in the background, then subtracted as it plays. Until separation finishes, a quick centre-channel reduction is used. 0% leaves no lead vocal; higher values leave more of the original vocal.")
+                Text("Uses Prism's two-stage Sing vocal separation: a quick spectral vocal stem becomes active in seconds, then the full Spleeter ML stem replaces it for cleaner vocal removal. The song plays normally until the first stem is aligned. 0% removes the lead vocal; higher values leave more of the original vocal.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

@@ -223,37 +223,74 @@ enum KaraokeStemSeparator {
     private static let norm: Float = 1.5
     private static let extFrom = 896
     private static let eps: Float = 1e-10
+    private static let quickCentreFrom: Float = 0.6
+    private static let quickMonoThreshold: Float = 1e-3
+    private static let quickBand: [Float] = (0..<bins).map { k in
+        let hz = Float(k) * Float(rate) / Float(nFFT)
+        if hz < 120 { return 0 }
+        if hz < 250 { return (hz - 120) / 130 }
+        if hz <= 7_000 { return 1 }
+        if hz < 11_000 { return 1 - (hz - 7_000) / 4_000 }
+        return 0
+    }
 
     static func stemsDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("PrismStems", isDirectory: true)
+        // v2 invalidates stems cached by builds before the quick stem and mask fixes.
+        return base
+            .appendingPathComponent("PrismStems", isDirectory: true)
+            .appendingPathComponent("v2", isDirectory: true)
     }
 
     static func stemURL(for videoId: String) -> URL {
-        let safe = videoId.map { character -> Character in
+        stemsDirectory().appendingPathComponent(safeName(videoId) + ".pcm")
+    }
+
+    /// Prism's quick way's stand-in vocals: spectral centre extraction done in a few seconds.
+    static func quickStemURL(for videoId: String) -> URL {
+        stemsDirectory().appendingPathComponent(safeName(videoId) + ".quick.pcm")
+    }
+
+    private static func safeName(_ videoId: String) -> String {
+        String(videoId.map { character -> Character in
             if character.isLetter || character.isNumber || character == "_" || character == "-" {
                 return character
             }
             return "_"
-        }
-        return stemsDirectory().appendingPathComponent(String(safe) + ".pcm")
+        })
     }
 
+    /// Separates `stream` in two passes from one decode: the quick spectral centre stem first
+    /// (available in seconds, delivered through `onQuickStem`), then the full Spleeter ML vocal
+    /// stem. The full stem replaces the quick one when ready; the quick file is then removed.
     static func separate(
         stream: ResolvedStream,
         videoId: String,
-        progress: @escaping @Sendable (Double) -> Void
+        progress: @escaping @Sendable (Double) -> Void,
+        onQuickStem: @escaping @Sendable (URL) -> Void
     ) async -> KaraokeStemResult {
         let task = Task.detached(priority: .utility) { () -> KaraokeStemResult in
             do {
                 progress(0.02)
                 let audio = try await decodeAudio(stream: stream)
                 if Task.isCancelled { return .failure("Cancelled") }
-                progress(0.08)
-                let url = try await runSpleeter(audio: audio, videoId: videoId, progress: progress)
+                progress(0.10)
+                let quickURL = quickStemURL(for: videoId)
+                if !FileManager.default.fileExists(atPath: quickURL.path) {
+                    _ = try await runSpleeter(audio: audio, videoId: videoId, quick: true) { value in
+                        progress(0.10 + 0.10 * value)
+                    }
+                    if Task.isCancelled { return .failure("Cancelled") }
+                }
+                onQuickStem(quickURL)
+                let fullURL = try await runSpleeter(audio: audio, videoId: videoId, quick: false) { value in
+                    progress(0.20 + 0.78 * value)
+                }
                 if Task.isCancelled { return .failure("Cancelled") }
-                return .success(url)
+                try? FileManager.default.removeItem(at: quickURL)
+                progress(1.0)
+                return .success(fullURL)
             } catch is CancellationError {
                 return .failure("Cancelled")
             } catch {
@@ -357,11 +394,12 @@ enum KaraokeStemSeparator {
         return samples
     }
 
-    // MARK: Spleeter STFT + ONNX
+    // MARK: Spleeter STFT + ONNX / quick centre masks
 
     private static func runSpleeter(
         audio: [Float],
         videoId: String,
+        quick: Bool,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         let totalFrames = audio.count / 2
@@ -370,16 +408,20 @@ enum KaraokeStemSeparator {
         var accumulator = [Float](repeating: 0, count: accLength)
         var specRe = [Float](repeating: 0, count: 2 * frames * spec)
         var specIm = [Float](repeating: 0, count: 2 * frames * spec)
-        var magnitudes = [Float](repeating: 0, count: 2 * frames * bins)
+        var magnitudes = [Float](repeating: 0, count: quick ? 0 : 2 * frames * bins)
+        var masks = [Float](repeating: 0, count: 2 * frames * bins)
         var frameSamples = [Float](repeating: 0, count: nFFT)
         var maskedRe = [Float](repeating: 0, count: spec)
         var maskedIm = [Float](repeating: 0, count: spec)
         let window = (0..<nFFT).map { Float(0.5 - 0.5 * cos(2.0 * Double.pi * Double($0) / Double(nFFT))) }
         let fft = SpleeterFFT()
+        let quickWorkspace = quick
+            ? QuickMaskWorkspace(frames: frames, bins: bins, spec: spec, band: quickBand)
+            : nil
 
         for chunk in 0..<chunkCount {
             if Task.isCancelled { throw CancellationError() }
-            // Forward transforms + magnitudes.
+            // Forward transforms (+ magnitudes for the Spleeter networks).
             for channel in 0..<2 {
                 for localFrame in 0..<frames {
                     let globalFrame = chunk * frames + localFrame
@@ -390,16 +432,22 @@ enum KaraokeStemSeparator {
                     }
                     let specBase = (channel * frames + localFrame) * spec
                     fft.forward(samples: frameSamples, window: window, outRe: &specRe, outIm: &specIm, offset: specBase)
-                    let magBase = (channel * frames + localFrame) * bins
-                    for k in 0..<bins {
-                        let re = specRe[specBase + k]
-                        let im = specIm[specBase + k]
-                        magnitudes[magBase + k] = sqrt(re * re + im * im)
+                    if !quick {
+                        let magBase = (channel * frames + localFrame) * bins
+                        for k in 0..<bins {
+                            let re = specRe[specBase + k]
+                            let im = specIm[specBase + k]
+                            magnitudes[magBase + k] = sqrt(re * re + im * im)
+                        }
                     }
                 }
             }
             if Task.isCancelled { throw CancellationError() }
-            let masks = try SpleeterEngine.shared.mask(input: magnitudes)
+            if let quickWorkspace {
+                quickWorkspace.fill(specRe: specRe, specIm: specIm, masks: &masks)
+            } else {
+                masks = try SpleeterEngine.shared.mask(input: magnitudes)
+            }
             // Inverse transforms with the mask applied to the mix spectrum.
             for channel in 0..<2 {
                 for localFrame in 0..<frames {
@@ -428,13 +476,13 @@ enum KaraokeStemSeparator {
                     }
                 }
             }
-            progress(0.08 + 0.82 * Double(chunk + 1) / Double(chunkCount))
+            if Task.isCancelled { throw CancellationError() }
+            progress(Double(chunk + 1) / Double(chunkCount))
         }
         if Task.isCancelled { throw CancellationError() }
-        progress(0.92)
         let directory = stemsDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let finalURL = stemURL(for: videoId)
+        let finalURL = quick ? quickStemURL(for: videoId) : stemURL(for: videoId)
         let partURL = finalURL.appendingPathExtension("part")
         if FileManager.default.fileExists(atPath: partURL.path) {
             try? FileManager.default.removeItem(at: partURL)
@@ -467,7 +515,93 @@ enum KaraokeStemSeparator {
             try FileManager.default.removeItem(at: finalURL)
         }
         try FileManager.default.moveItem(at: partURL, to: finalURL)
-        progress(1.0)
         return finalURL
+    }
+}
+
+/// Scratch buffers and the spectral centre-vocal mask from Prism's quick way: each bin's share
+/// of sound that is the same in both channels (over a 3x3 frame/bin neighbourhood), above 0.6
+/// counted as vocal and faded only within the vocal band (120 Hz-11 kHz). A mono chunk gets no
+/// mask so a mono song plays unchanged. Runs without any network in a few seconds a song.
+private final class QuickMaskWorkspace {
+    private let frames: Int
+    private let bins: Int
+    private let spec: Int
+    private let centreFrom: Float = 0.6
+    private let eps: Float = 1e-10
+    private let band: [Float]
+    private var cross: [Float]
+    private var power: [Float]
+    private var hCross: [Float]
+    private var hPower: [Float]
+
+    init(frames: Int, bins: Int, spec: Int, band: [Float]) {
+        self.frames = frames
+        self.bins = bins
+        self.spec = spec
+        self.band = band
+        let count = frames * bins
+        cross = [Float](repeating: 0, count: count)
+        power = [Float](repeating: 0, count: count)
+        hCross = [Float](repeating: 0, count: count)
+        hPower = [Float](repeating: 0, count: count)
+    }
+
+    func fill(specRe: [Float], specIm: [Float], masks: inout [Float]) {
+        let frames = self.frames
+        let bins = self.bins
+        let spec = self.spec
+        let channelStride = frames * spec
+        let maskChannelStride = frames * bins
+        var all: Double = 0
+        var side: Double = 0
+        for f in 0..<frames {
+            let lBase = f * spec
+            let rBase = channelStride + f * spec
+            let row = f * bins
+            for k in 0..<bins {
+                let lr = specRe[lBase + k]
+                let li = specIm[lBase + k]
+                let rr = specRe[rBase + k]
+                let ri = specIm[rBase + k]
+                let c = lr * rr + li * ri
+                let p = (lr * lr + li * li + rr * rr + ri * ri) * 0.5
+                cross[row + k] = c
+                power[row + k] = p
+                all += Double(p)
+                side += Double(p - c)
+            }
+        }
+        if all <= 0 || side <= 1e-3 * all {
+            masks.withUnsafeMutableBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                vDSP_vclr(base, 1, vDSP_Length(buffer.count))
+            }
+            return
+        }
+        // Separable 3x3 neighbourhood sums of Re(L * conj(R)) and (|L|^2 + |R|^2) / 2.
+        for f in 0..<frames {
+            let row = f * bins
+            for k in 0..<bins {
+                let km = k > 0 ? k - 1 : 0
+                let kp = k + 1 < bins ? k + 1 : bins - 1
+                hCross[row + k] = cross[row + km] + cross[row + k] + cross[row + kp]
+                hPower[row + k] = power[row + km] + power[row + k] + power[row + kp]
+            }
+        }
+        let invRange = 1 / (1 - centreFrom)
+        for f in 0..<frames {
+            let f0 = f > 0 ? f - 1 : 0
+            let f1 = f + 1 < frames ? f + 1 : frames - 1
+            let row = f * bins
+            for k in 0..<bins {
+                let c = hCross[f0 * bins + k] + hCross[row + k] + hCross[f1 * bins + k]
+                let p = hPower[f0 * bins + k] + hPower[row + k] + hPower[f1 * bins + k]
+                let raw = (c / (p + eps) - centreFrom) * invRange
+                let value = min(max(raw, 0), 1) * band[k]
+                masks[row + k] = value
+                masks[maskChannelStride + row + k] = value
+            }
+        }
     }
 }

@@ -5,11 +5,10 @@ import Foundation
 import MediaToolbox
 import os
 
-/// Karaoke audio tap: lowers centre-panned vocals while the song plays (like Prism's Sing, in a
-/// lightweight form). It uses a mid/side centre extraction: vocals are mostly identical in both
-/// channels, so subtracting a smoothed share of the centre (above a low-passed bass band so
-/// kick/bass survive) from left and right turns the vocals down. `reduction` is 0 (original) to
-/// 1 (vocals out).
+/// Karaoke audio tap: subtracts the aligned vocal stem (Prism's Sing) from the playing song.
+/// `reduction` is 0 (original) to 1 (vocals out). Until a separated stem is available and
+/// aligned with playback, the song passes through untouched, so karaoke never falls back to a
+/// destructive centre-channel filter.
 final class KaraokeAudioProcessor {
     private struct PlaybackReference: Sendable {
         var time: Double = .nan
@@ -29,10 +28,9 @@ final class KaraokeAudioProcessor {
     private var bitsPerChannel: Int = 32
     private var prepared: Bool = false
     private var smooth: Float = 0.002
-    private var lowAlpha: Float = 0.02
-    private var lowMid: Float = 0
     private var current: Float = 0
     private var mlBlend: Float = 0
+    private var appliedLag: Double = 0
     // Audio-thread fallback clock for taps whose timeRange is invalid or stuck.
     private var playhead: Double = .nan
     private var lastReportedStart: Double = .nan
@@ -55,6 +53,7 @@ final class KaraokeAudioProcessor {
             reference.time = clamped
             reference.generation &+= 1
         }
+        aligner.requestRecheck()
     }
 
     /// Short status for Settings: whether the stem is currently matched to playback.
@@ -63,10 +62,10 @@ final class KaraokeAudioProcessor {
         return aligner.currentAlignment().matched ? "ML vocals ready (aligned)" : "ML vocals ready (aligning...)"
     }
 
-    func setVocalStem(_ stem: MappedVocalStem?) {
-        // Disable ML subtraction before swapping the stem so the audio thread never pairs a new
-        // stem with the previous alignment.
-        aligner.setStem(stem)
+    func setVocalStem(_ stem: MappedVocalStem?, keepAlignment: Bool = false) {
+        // Swap through the aligner first; keepAlignment is used when the quick stem is replaced
+        // by the full ML stem for the same song (both are sample-aligned to each other).
+        aligner.setStem(stem, keepAlignment: keepAlignment)
         stemLock.withLock { $0 = stem }
     }
 
@@ -129,13 +128,11 @@ final class KaraokeAudioProcessor {
         isFloat = (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
         isInterleaved = (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
         bitsPerChannel = Int(format.mBitsPerChannel)
-        // Keep low frequencies (kick/bass) from being pulled out with the centre.
-        lowAlpha = 1 - exp(-2 * Float.pi * 140 / rate)
         // ~12 ms glide so toggling or moving the slider never clicks.
         smooth = 1 - exp(-1 / (0.012 * rate))
-        lowMid = 0
         current = 0
         mlBlend = 0
+        appliedLag = 0
         playhead = .nan
         lastReportedStart = .nan
         prepared = true
@@ -144,9 +141,9 @@ final class KaraokeAudioProcessor {
 
     fileprivate func unprepare() {
         prepared = false
-        lowMid = 0
         current = 0
         mlBlend = 0
+        appliedLag = 0
         playhead = .nan
         lastReportedStart = .nan
         aligner.stop()
@@ -326,30 +323,20 @@ final class KaraokeAudioProcessor {
         alignment: KaraokeStemAlignment
     ) -> (Float, Float) {
         current += (target - current) * smooth
-        let mid = (left + right) * 0.5
-        lowMid += lowAlpha * (mid - lowMid)
         let amount = current
-        let quickL: Float
-        let quickR: Float
-        if amount <= 0.0005 {
-            quickL = left
-            quickR = right
-        } else {
-            let voiceBand = mid - lowMid
-            quickL = left - amount * voiceBand
-            quickR = right - amount * voiceBand
+        let aligned = stem != nil && alignment.matched && amount > 0.0005 && time.isFinite
+        if alignment.matched { appliedLag = alignment.lagSeconds }
+        mlBlend += ((aligned ? 1 : 0) - mlBlend) * smooth
+        // Pass the original through until a vocal stem is ready and sample-aligned. The old
+        // time-domain centre filter removed everything panned to the middle (drums, keys, bass
+        // above 140 Hz) and sounded hollow, so it is gone.
+        guard mlBlend > 0.001, let stem, time.isFinite else {
+            return (left, right)
         }
-        let hasML = stem != nil && alignment.matched && amount > 0.0005 && time.isFinite
-        mlBlend += ((hasML ? 1 : 0) - mlBlend) * smooth
-        if mlBlend > 0.001, let stem, alignment.matched, amount > 0.0005, time.isFinite {
-            let vocal = stem.sample(atFrame: (time + alignment.lagSeconds) * KaraokeStemSeparator.rate)
-            let mlL = left - amount * vocal.0
-            let mlR = right - amount * vocal.1
-            let outL = quickL + (mlL - quickL) * mlBlend
-            let outR = quickR + (mlR - quickR) * mlBlend
-            return (clamp(outL), clamp(outR))
-        }
-        return (clamp(quickL), clamp(quickR))
+        let vocal = stem.sample(atFrame: (time + appliedLag) * KaraokeStemSeparator.rate)
+        let outL = left - amount * vocal.0 * mlBlend
+        let outR = right - amount * vocal.1 * mlBlend
+        return (clamp(outL), clamp(outR))
     }
 
     private func clamp(_ value: Float) -> Float {
