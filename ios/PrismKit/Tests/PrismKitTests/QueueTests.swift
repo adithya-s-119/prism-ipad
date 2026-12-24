@@ -148,8 +148,9 @@ final class QueueTests: XCTestCase {
         queue.toggleShuffle(using: &rng)
         XCTAssertTrue(queue.isShuffled)
         XCTAssertEqual(queue.tracks.count, 5)
-        XCTAssertEqual(queue.currentIndex, 2)
+        XCTAssertEqual(queue.currentIndex, 0)
         XCTAssertEqual(queue.current?.videoId, "c")
+        XCTAssertEqual(queue.tracks.first?.videoId, "c")
         XCTAssertEqual(Set(queue.tracks.map(\.videoId)), Set(["a", "b", "c", "d", "e"]))
 
         queue.toggleShuffle(using: &rng)
@@ -157,6 +158,66 @@ final class QueueTests: XCTestCase {
         XCTAssertEqual(queue.tracks, tracks)
         XCTAssertEqual(queue.currentIndex, 2)
         XCTAssertEqual(queue.current?.videoId, "c")
+    }
+
+    func testShufflePlaysEveryOtherSongBeforeEnding() {
+        // Turning shuffle on mid-playlist must not strand the songs that were before the
+        // current one; Next should visit every other queue entry exactly once.
+        let tracks = makeTracks(["a", "b", "c", "d", "e"])
+        var queue = Queue(tracks: tracks, startAt: 2)
+        var rng = SeededGenerator(seed: 7)
+
+        queue.toggleShuffle(using: &rng)
+        var played: [String] = []
+        if let current = queue.current?.videoId { played.append(current) }
+        while let next = queue.next() {
+            played.append(next.videoId)
+        }
+
+        XCTAssertEqual(played.count, 5)
+        XCTAssertEqual(played.first, "c")
+        XCTAssertEqual(Set(played), Set(["a", "b", "c", "d", "e"]))
+    }
+
+    func testStartShuffledStartsOnRandomSongAndRestoresOriginal() {
+        let tracks = makeTracks(["a", "b", "c", "d", "e"])
+        var queue = Queue(tracks: tracks)
+        var rng = SeededGenerator(seed: 99)
+
+        queue.startShuffled(using: &rng)
+        XCTAssertTrue(queue.isShuffled)
+        XCTAssertEqual(queue.currentIndex, 0)
+        guard let first = queue.current else {
+            XCTFail("Shuffled queue should have a current song")
+            return
+        }
+        XCTAssertTrue(tracks.contains(first))
+        XCTAssertEqual(Set(queue.tracks.map(\.videoId)), Set(tracks.map(\.videoId)))
+        XCTAssertEqual(queue.originalOrder ?? [], tracks)
+
+        var restored = queue
+        restored.toggleShuffle(using: &rng)
+        XCTAssertFalse(restored.isShuffled)
+        XCTAssertEqual(restored.tracks, tracks)
+        XCTAssertEqual(restored.current, first)
+        XCTAssertEqual(restored.currentIndex, tracks.firstIndex(of: first))
+
+        var played: [String] = [first.videoId]
+        while let next = queue.next() {
+            played.append(next.videoId)
+        }
+        XCTAssertEqual(played.count, tracks.count)
+        XCTAssertEqual(Set(played), Set(tracks.map(\.videoId)))
+        XCTAssertNil(queue.next())
+    }
+
+    func testStartShuffledEmptyQueue() {
+        var queue = Queue()
+        var rng = SeededGenerator(seed: 1)
+        queue.startShuffled(using: &rng)
+        XCTAssertTrue(queue.tracks.isEmpty)
+        XCTAssertNil(queue.currentIndex)
+        XCTAssertFalse(queue.isShuffled)
     }
 
     func testCycleRepeat() {

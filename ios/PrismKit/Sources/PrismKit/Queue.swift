@@ -132,8 +132,9 @@ public struct Queue: Equatable, Sendable {
         toggleShuffle(using: &rng)
     }
 
-    /// Turning shuffle on keeps the current track at `currentIndex` and shuffles the rest.
-    /// Turning it off restores the original order with the current track still selected.
+    /// Turning shuffle on makes the current song first in the shuffled play order and shuffles
+    /// every other song after it, so everything still plays before the queue ends. Turning it
+    /// off restores the original order with the current song still selected.
     public mutating func toggleShuffle<R: RandomNumberGenerator>(using rng: inout R) {
         if isShuffled {
             let playing = current
@@ -149,15 +150,61 @@ public struct Queue: Equatable, Sendable {
             isShuffled = false
         } else {
             unshuffledTracks = tracks
-            if let index = currentIndex, tracks.indices.contains(index) {
-                let playing = tracks.remove(at: index)
+            guard let index = currentIndex, tracks.indices.contains(index) else {
                 tracks.shuffle(using: &rng)
-                tracks.insert(playing, at: index)
-            } else {
-                tracks.shuffle(using: &rng)
+                isShuffled = true
+                return
             }
+            let playing = tracks.remove(at: index)
+            tracks.shuffle(using: &rng)
+            tracks.insert(playing, at: 0)
+            currentIndex = 0
             isShuffled = true
         }
+    }
+
+    /// Starts a fresh shuffle of the queue: a random song becomes current and every other song
+    /// follows in shuffled order. Shuffle mode is on, and turning it off restores `tracks` as
+    /// it was before this call.
+    public mutating func startShuffled<R: RandomNumberGenerator>(using rng: inout R) {
+        guard !tracks.isEmpty else {
+            currentIndex = nil
+            unshuffledTracks = nil
+            isShuffled = false
+            return
+        }
+        let original = tracks
+        let start = Int.random(in: original.indices, using: &rng)
+        let playing = original[start]
+        var rest = original
+        rest.remove(at: start)
+        rest.shuffle(using: &rng)
+        unshuffledTracks = original
+        tracks = [playing] + rest
+        currentIndex = 0
+        isShuffled = true
+    }
+
+    public mutating func startShuffled() {
+        var rng = SystemRandomNumberGenerator()
+        startShuffled(using: &rng)
+    }
+
+    /// The order to restore when shuffle is turned off, if the queue started unshuffled.
+    public var originalOrder: [Track]? {
+        unshuffledTracks
+    }
+
+    /// Re-enables shuffle mode on a saved shuffled queue, remembering `originalOrder` so
+    /// turning shuffle off can still restore it.
+    public mutating func restoreShuffle(originalOrder: [Track]?) {
+        guard !tracks.isEmpty else {
+            unshuffledTracks = nil
+            isShuffled = false
+            return
+        }
+        unshuffledTracks = originalOrder
+        isShuffled = true
     }
 
     public mutating func cycleRepeat() {

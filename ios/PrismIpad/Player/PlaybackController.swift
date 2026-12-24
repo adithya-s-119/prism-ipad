@@ -168,6 +168,7 @@ final class PlaybackController {
         let position: Double
         let repeatMode: RepeatMode
         let isShuffled: Bool
+        let originalTracks: [Track]?
     }
 
     private static let lastSessionKey = "prism.lastPlaybackSession"
@@ -183,7 +184,8 @@ final class PlaybackController {
             index: queue.currentIndex ?? 0,
             position: max(0, currentTime),
             repeatMode: queue.repeatMode,
-            isShuffled: queue.isShuffled
+            isShuffled: queue.isShuffled,
+            originalTracks: queue.originalOrder
         )
         guard let data = try? JSONEncoder().encode(session) else { return }
         UserDefaults.standard.set(data, forKey: Self.lastSessionKey)
@@ -235,7 +237,9 @@ final class PlaybackController {
             }
             var restored = Queue(tracks: tracks, startAt: index)
             restored.repeatMode = saved.repeatMode
-            restored.isShuffled = saved.isShuffled
+            if saved.isShuffled {
+                restored.restoreShuffle(originalOrder: saved.originalTracks)
+            }
             queue = restored
             currentTrack = saved.track
             currentTime = max(0, saved.position)
@@ -292,15 +296,14 @@ final class PlaybackController {
         await startCurrentTrack()
     }
 
-    /// Plays a collection in shuffled order, starting with its first track.
+    /// Plays a collection in shuffled order: starts on a random song, keeps shuffle mode on,
+    /// and remembers the collection's original order so turning shuffle off restores it.
     func playShuffled(_ tracks: [Track]) async {
         guard !tracks.isEmpty else { return }
-        var shuffled = tracks.shuffled()
-        if let first = tracks.first, let index = shuffled.firstIndex(of: first), index != 0 {
-            shuffled.swapAt(0, index)
-        }
         resetAutoplayState()
-        queue = Queue(tracks: shuffled, startAt: 0)
+        var shuffledQueue = Queue(tracks: tracks)
+        shuffledQueue.startShuffled()
+        queue = shuffledQueue
         await startCurrentTrack()
     }
 
