@@ -3,21 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# ONNX Runtime (static xcframework) for on-device Spleeter vocal separation. Not committed;
-# fetched on CI and kept in ios/Vendor.
-ORT_VERSION="1.32.0"
-ORT_SHA256="2fd99488c8033955795fd5b8785cd7308486fdbff7ec304685e8fe2b83137172"
-if [ ! -d Vendor/onnxruntime.xcframework ]; then
-  mkdir -p Vendor
-  ORT_ZIP="$(mktemp /tmp/onnxruntime-ios.XXXXXX.zip)"
-  curl -L --fail --silent --show-error \
-    "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v${ORT_VERSION}/onnxruntime-ios-static-xcframework-${ORT_VERSION}.xcframework.zip" \
-    -o "$ORT_ZIP"
-  echo "${ORT_SHA256}  ${ORT_ZIP}" | shasum -a 256 -c -
-  unzip -q -o "$ORT_ZIP" -d Vendor
-  rm -f "$ORT_ZIP"
-fi
-
 xcodegen generate
 
 rm -rf build

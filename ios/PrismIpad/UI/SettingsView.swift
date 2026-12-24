@@ -8,8 +8,6 @@ struct SettingsView: View {
     @AppStorage("romanizeLyrics") private var romanizeLyrics = false
     @AppStorage("progressBarStyle") private var progressBarStyle = PrismProgressStyle.hairline.rawValue
     @AppStorage("playerSkin") private var playerSkin = PlayerSkin.apple.rawValue
-    @AppStorage("karaokeEnabled") private var karaokeEnabled = false
-    @AppStorage("karaokeVocalLevel") private var karaokeVocalLevel = 0.0
     @AppStorage("kineticStyle") private var kineticStyle = KineticStyleChoice.auto.rawValue
     @AppStorage("kineticMotionLevel") private var kineticMotionLevel = "calm"
     @AppStorage("audioQuality") private var audioQuality = AudioQuality.high.rawValue
@@ -83,12 +81,6 @@ struct SettingsView: View {
         }
         .onChange(of: romanizeLyrics) { _, enabled in
             model.player.setRomanizeLyrics(enabled)
-        }
-        .onChange(of: karaokeEnabled) { _, enabled in
-            model.player.setKaraokeEnabled(enabled)
-        }
-        .onChange(of: karaokeVocalLevel) { _, level in
-            model.player.setKaraokeVocalLevel(level)
         }
         .onChange(of: incognitoMode) { _, enabled in
             model.setIncognitoMode(enabled)
@@ -471,29 +463,6 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("Karaoke (lower vocals)", isOn: $karaokeEnabled)
-                if karaokeEnabled {
-                    HStack {
-                        Text("Vocal level")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(Int((karaokeVocalLevel * 100).rounded()))%")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: $karaokeVocalLevel, in: 0...1, step: 0.05)
-                }
-                if let status = model.player.karaokeStemStatus {
-                    Text(status)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Uses Prism's two-stage Sing vocal separation: a quick spectral vocal stem becomes active in seconds, then the full Spleeter ML stem replaces it for cleaner vocal removal. The song plays normally until the first stem is aligned. 0% removes the lead vocal; higher values leave more of the original vocal.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Immersive kinetic lyrics")

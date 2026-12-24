@@ -1,1 +1,0 @@
-Spleeter 2-stems (vocals, accompaniment) by Deezer, MIT licence, https://github.com/deezer/spleeter. Exported to ONNX (fp16) by the sherpa-onnx project (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx/releases/tag/source-separation-models.

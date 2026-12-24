@@ -69,18 +69,6 @@ final class AppModel {
         player.incognitoMode = UserDefaults.standard.bool(forKey: "incognitoMode")
         player.lyricsEnabled = lyricsEnabled
         player.romanizeLyrics = UserDefaults.standard.bool(forKey: "romanizeLyrics")
-        player.karaokeEnabled = UserDefaults.standard.bool(forKey: "karaokeEnabled")
-        // Legacy default left 15% of the vocal stem; new installs default to full removal (0%).
-        if !UserDefaults.standard.bool(forKey: "karaokeVocalLevelMigrated") {
-            if let stored = UserDefaults.standard.object(forKey: "karaokeVocalLevel") as? Double,
-               abs(stored - 0.15) < 0.001 {
-                UserDefaults.standard.set(0.0, forKey: "karaokeVocalLevel")
-            }
-            UserDefaults.standard.set(true, forKey: "karaokeVocalLevelMigrated")
-        }
-        if let storedVocalLevel = UserDefaults.standard.object(forKey: "karaokeVocalLevel") as? Double {
-            player.karaokeVocalLevel = min(max(storedVocalLevel, 0), 1)
-        }
         player.onTrackStarted = { [weak self] track in
             guard let self else { return }
             if !self.player.incognitoMode {

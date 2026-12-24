@@ -542,24 +542,6 @@ struct CassettePlayerView: View {
                 cassetteLamp("POWER", on: true, u: u)
             }
             Button {
-                model.player.setKaraokeEnabled(!model.player.karaokeEnabled)
-            } label: {
-                Image(systemName: "music.mic")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(model.player.karaokeEnabled ? Color.white : Color.black.opacity(0.75))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle().fill(
-                            model.player.karaokeEnabled
-                                ? Color(red: 1.0, green: 0.45, blue: 0.10)
-                                : Color.white.opacity(0.55)
-                        )
-                    )
-                    .overlay(Circle().stroke(Color.black.opacity(0.12), lineWidth: 0.7))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.player.karaokeEnabled ? "Turn karaoke off" : "Karaoke (lower vocals)")
-            Button {
                 model.player.setVideoMode(!model.player.videoMode)
             } label: {
                 Image(systemName: "play.rectangle")

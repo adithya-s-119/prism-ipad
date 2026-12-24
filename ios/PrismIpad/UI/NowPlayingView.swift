@@ -789,10 +789,9 @@ struct NowPlayingView: View {
             .background(Capsule().fill(Color.white.opacity(0.08)))
             .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 0.8))
 
-            // Right: karaoke, lyrics, queue, volume
+            // Right: video, lyrics, queue, volume
             HStack(spacing: 4) {
                 videoToggleButton
-                karaokeToggleButton
                 lyricsToggleButton
                 queueButton
                 HStack(spacing: 4) {
@@ -962,7 +961,6 @@ struct NowPlayingView: View {
                     romanizeToggleButton
                 }
                 videoToggleButton
-                karaokeToggleButton
                 lyricsToggleButton
                 queueButton
             }
@@ -1064,7 +1062,6 @@ struct NowPlayingView: View {
                     romanizeToggleButton
                 }
                 videoToggleButton
-                karaokeToggleButton
                 lyricsToggleButton
                 airPlayCircle
                 queueButton
@@ -1305,118 +1302,24 @@ struct NowPlayingView: View {
     }
 
     private func menuButton(track: Track) -> some View {
-        Menu {
-            Button {
-                model.toggleLike(track)
-            } label: {
-                Label(isLiked(track) ? "Unlike" : "Like", systemImage: isLiked(track) ? "heart.slash" : "heart")
-            }
-            Button {
-                Task { await model.player.playRadio(for: track) }
-            } label: {
-                Label("Start Radio", systemImage: "dot.radiowaves.left.and.right")
-            }
-            Button {
-                model.player.playNext(track)
-            } label: {
-                Label("Play Next", systemImage: "arrow.uturn.forward")
-            }
-            Button {
-                model.player.enqueue(track)
-            } label: {
-                Label("Add to Queue", systemImage: "plus.circle")
-            }
-            AddToPlaylistMenu(track: track) {
-                pendingPlaylistTrack = track
+        TrackOptionsMenu(
+            track: track,
+            isLiked: isLiked(track),
+            videoMode: model.player.videoMode,
+            videoLoading: model.player.videoLoading,
+            videoUnavailable: model.player.videoUnavailable,
+            canRomanize: model.player.canRomanizeCurrentLyrics,
+            romanizeLyrics: model.player.romanizeLyrics,
+            incognito: model.player.incognitoMode,
+            onNewPlaylist: { playlistTrack in
+                pendingPlaylistTrack = playlistTrack
                 newPlaylistName = ""
                 showNewPlaylist = true
-            }
-            if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.videoId)") {
-                ShareLink(item: shareURL) {
-                    Label("Share Song", systemImage: "square.and.arrow.up")
-                }
-            }
-            Button {
-                model.player.setVideoMode(!model.player.videoMode)
-            } label: {
-                Label(
-                    model.player.videoMode ? "Back to the Song" : (model.player.videoUnavailable ? "No Music Video" : "Music Video"),
-                    systemImage: model.player.videoMode ? "music.note" : "play.rectangle"
-                )
-            }
-            .disabled(model.player.videoLoading || (model.player.videoUnavailable && !model.player.videoMode))
-            Button {
-                model.setIncognitoMode(!model.player.incognitoMode)
-            } label: {
-                Label(
-                    model.player.incognitoMode ? "Turn Incognito Off" : "Incognito Mode",
-                    systemImage: "eyeglasses"
-                )
-            }
-            Menu {
-                Button("Off") { model.player.cancelSleepTimer() }
-                Button("15 Minutes") { model.player.startSleepTimer(minutes: 15) }
-                Button("30 Minutes") { model.player.startSleepTimer(minutes: 30) }
-                Button("60 Minutes") { model.player.startSleepTimer(minutes: 60) }
-                Button("End of Track") { model.player.sleepAfterCurrentTrack() }
-            } label: {
-                Label("Sleep Timer", systemImage: "moon.zzz")
-            }
-            Menu {
-                Button("Earlier by 0.25 s") { lyricsOffsetMs -= 250 }
-                Button("Earlier by 0.5 s") { lyricsOffsetMs -= 500 }
-                Button("Later by 0.25 s") { lyricsOffsetMs += 250 }
-                Button("Later by 0.5 s") { lyricsOffsetMs += 500 }
-                Button("Reset Sync") { lyricsOffsetMs = 0 }
-            } label: {
-                Label("Lyrics Sync", systemImage: "waveform")
-            }
-            if model.player.canRomanizeCurrentLyrics {
-                Button {
-                    model.player.setRomanizeLyrics(!model.player.romanizeLyrics)
-                } label: {
-                    Label(
-                        model.player.romanizeLyrics ? "Hide Romanization" : "Romanize Lyrics",
-                        systemImage: "textformat.abc"
-                    )
-                }
-            }
-            Button {
-                model.player.setKaraokeEnabled(!model.player.karaokeEnabled)
-            } label: {
-                Label(
-                    model.player.karaokeEnabled ? "Turn Karaoke Off" : "Karaoke (lower vocals)",
-                    systemImage: "music.mic"
-                )
-            }
-            Menu {
-                karaokeLevelButton("0% - remove vocals", level: 0)
-                karaokeLevelButton("10% vocals", level: 0.10)
-                karaokeLevelButton("15% vocals", level: 0.15)
-                karaokeLevelButton("25% vocals", level: 0.25)
-                karaokeLevelButton("50% vocals", level: 0.50)
-                karaokeLevelButton("100% - original", level: 1.0)
-            } label: {
-                Label("Karaoke vocal level", systemImage: "slider.horizontal.3")
-            }
-            Button {
-                showImmersive = true
-            } label: {
-                Label("Immersive Mode", systemImage: "arrow.up.left.and.arrow.down.right")
-            }
-            Button {
-                showLyricsSearch = true
-            } label: {
-                Label("Search Lyrics", systemImage: "magnifyingglass")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Color.primary.opacity(0.85))
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)))
-        }
-        .accessibilityLabel("Track options")
+            },
+            onShowImmersive: { showImmersive = true },
+            onShowLyricsSearch: { showLyricsSearch = true }
+        )
+        .equatable()
     }
 
     private func subtitle(for track: Track) -> String {
@@ -1424,22 +1327,6 @@ struct NowPlayingView: View {
             return "\(track.artist) — \(album)"
         }
         return track.artist
-    }
-
-    @ViewBuilder
-    private func karaokeLevelButton(_ title: String, level: Double) -> some View {
-        Button {
-            model.player.setKaraokeVocalLevel(level)
-            if level < 1 {
-                model.player.setKaraokeEnabled(true)
-            }
-        } label: {
-            if abs(model.player.karaokeVocalLevel - level) < 0.005 {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(title)
-            }
-        }
     }
 
     private func errorBanner(_ error: String) -> some View {
@@ -1702,27 +1589,6 @@ struct NowPlayingView: View {
         .accessibilityLabel(model.player.videoMode ? "Back to song" : "Music video")
     }
 
-    private var karaokeToggleButton: some View {
-        Button {
-            model.player.setKaraokeEnabled(!model.player.karaokeEnabled)
-        } label: {
-            Image(systemName: "music.mic")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(model.player.karaokeEnabled ? Color.white : Color.primary.opacity(0.85))
-                .frame(width: 42, height: 42)
-                .background(
-                    Circle().fill(
-                        model.player.karaokeEnabled
-                            ? themeAccent.opacity(0.9)
-                            : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                    )
-                )
-        }
-        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.player.karaokeEnabled)
-        .buttonStyle(.plain)
-        .accessibilityLabel(model.player.karaokeEnabled ? "Turn karaoke off" : "Karaoke (lower vocals)")
-    }
-
     private var showsRomanizeButton: Bool {
         model.player.lyricsEnabled && model.player.canRomanizeCurrentLyrics
     }
@@ -1773,7 +1639,6 @@ struct NowPlayingView: View {
         HStack(spacing: 10) {
             lyricsToggleButton
             videoToggleButton
-            karaokeToggleButton
             if showsRomanizeButton {
                 romanizeToggleButton
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -1797,7 +1662,6 @@ struct NowPlayingView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
                 videoToggleButton
-                karaokeToggleButton
                 lyricsToggleButton
                 queueButton
             }
