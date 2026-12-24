@@ -212,7 +212,20 @@ struct SearchView: View {
                 }
             }
         } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if recentSearches.isEmpty {
+            if model.player.incognitoMode {
+                VStack(spacing: 8) {
+                    Image(systemName: "eyeglasses")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                    Text("Search history is off in Incognito mode.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 50)
+                .padding(.horizontal, 30)
+            } else if recentSearches.isEmpty {
                 Text("Search YouTube Music for songs, albums, artists and playlists.")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -311,6 +324,7 @@ struct SearchView: View {
     }
 
     private func recordRecent(_ raw: String) {
+        guard !model.player.incognitoMode else { return }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var list = recentSearches.filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
@@ -358,13 +372,17 @@ struct SearchView: View {
         }
         isSearching = true
         errorText = nil
+        let allowAuthenticatedFallback = !model.player.incognitoMode
         searchTask = Task {
             if !immediate {
                 try? await Task.sleep(for: .milliseconds(400))
             }
             guard !Task.isCancelled else { return }
             do {
-                let fetched = try await model.client.search(query: trimmed)
+                let fetched = try await model.client.search(
+                    query: trimmed,
+                    allowAuthenticatedFallback: allowAuthenticatedFallback
+                )
                 guard !Task.isCancelled else { return }
                 results = fetched
                 errorText = nil

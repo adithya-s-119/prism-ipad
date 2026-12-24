@@ -427,7 +427,7 @@ struct SettingsView: View {
     private var playbackCard: some View {
         card("Playback") {
             Toggle("Incognito mode", isOn: $incognitoMode)
-            Text("Stops recording plays in Recently Played and Replay (your existing history is kept), clears the saved last song and keeps the widget idle, and makes Autoplay use YouTube Music's radio for the current song without your listening profile. Likes and playlists are unchanged. You can also toggle it from the player's \u{22EF} menu.")
+            Text("Stops recording plays in Recently Played and Replay and saves no search history (your existing history is kept), clears the saved last song and keeps the widget idle, and makes Autoplay use YouTube Music's radio for the current song without your listening profile. Likes and playlists are unchanged. You can also toggle it from the player's \u{22EF} menu.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
