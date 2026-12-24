@@ -3,6 +3,7 @@ import PrismKit
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.prismAccent) private var accent
     @AppStorage("showHomeHistory") private var showHomeHistory = true
     @State private var feed: HomeFeed?
     @State private var isLoading = false
@@ -45,8 +46,43 @@ struct HomeView: View {
             }
             .refreshable { await load(force: true) }
             .task { await load() }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    incognitoToolbarButton
+                }
+            }
             .prismNavigationBackgroundClear()
         }
+    }
+
+    private var incognitoToolbarButton: some View {
+        let on = model.player.incognitoMode
+        return Button {
+            model.setIncognitoMode(!on)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "eyeglasses")
+                    .font(.footnote.weight(.semibold))
+                Text(on ? "Incognito On" : "Incognito")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(on ? Color.white : Color.primary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background {
+                Capsule().fill(on ? accent : Color.primary.opacity(0.08))
+            }
+            .overlay {
+                if !on {
+                    Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "Turn incognito mode off" : "Turn incognito mode on")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: on)
     }
 
     @ViewBuilder
