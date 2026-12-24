@@ -372,17 +372,21 @@ final class KaraokeStemAligner: @unchecked Sendable {
         let matched = bestRho >= minCorrelation
         // The 8 kHz coarse search resolves lag only to 0.25 ms (about 11 samples at
         // 44.1 kHz); subtracting a vocal stem at that offset comb-filters the voice. Refine to
-        // near sample accuracy at the playback rate before subtracting.
-        let lag = matched
+        // near sample accuracy at the playback rate before subtracting. If the fine check is
+        // unreliable (a mostly quiet stretch), keep any existing alignment rather than applying
+        // the rounded coarse lag.
+        let refinedLag = matched
             ? refineLag(stem: stem, window: window, windowStart: windowStart, windowRate: windowRate, coarseLag: coarseLag)
-            : coarseLag
+            : nil
         stateLock.withLock { state in
             guard state.stemGeneration == generation else { return }
             state.lastCheckedEndTime = endTime
-            if matched {
+            if let refinedLag {
                 state.matched = true
-                state.lagSeconds = lag
+                state.lagSeconds = refinedLag
                 state.misses = 0
+            } else if matched {
+                if state.matched { state.misses = 0 }
             } else if state.matched, bestRho >= 0 {
                 // Only count a genuinely weak match while vocals are actually present; a quiet
                 // stem in an instrumental does not mean the alignment was lost.
@@ -409,9 +413,9 @@ final class KaraokeStemAligner: @unchecked Sendable {
         windowStart: Double,
         windowRate: Double,
         coarseLag: Double
-    ) -> Double {
-        let fineCount = min(window.count, Int(windowRate * 0.5))
-        guard fineCount > 256 else { return coarseLag }
+    ) -> Double? {
+        let fineCount = min(window.count, Int(windowRate * 0.75))
+        guard fineCount > 256 else { return nil }
         let startIndex = window.count - fineCount
         let musicTimeStart = windowStart + Double(startIndex) / windowRate
         var musicEnergy: Float = 0
@@ -419,7 +423,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
             let value = window[startIndex + i]
             musicEnergy += value * value
         }
-        guard musicEnergy > 1e-8 else { return coarseLag }
+        guard musicEnergy > 1e-8 else { return nil }
         let stemRate = KaraokeStemSeparator.rate
         let fineRange = 0.00016 // covers the coarse step's +/- 0.125 ms rounding
         let steps = max(2, Int((2 * fineRange) * stemRate * 8))
@@ -428,6 +432,7 @@ final class KaraokeStemAligner: @unchecked Sendable {
         var rhos = [Float](repeating: -2, count: steps + 1)
         var bestIndex = 0
         var bestRho: Float = -2
+        var bestStemEnergy: Float = 0
         for stepIndex in 0...steps {
             let lag = coarseLag - fineRange + Double(stepIndex) * stepSize
             var frame = (musicTimeStart + lag) * stemRate
@@ -445,8 +450,10 @@ final class KaraokeStemAligner: @unchecked Sendable {
             if rho > bestRho {
                 bestRho = rho
                 bestIndex = stepIndex
+                bestStemEnergy = stemEnergy
             }
         }
+        guard bestRho > 0.03, bestStemEnergy > 1e-8 else { return nil }
         var refined = coarseLag - fineRange + Double(bestIndex) * stepSize
         if bestIndex > 0, bestIndex < steps {
             let y0 = rhos[bestIndex - 1]
